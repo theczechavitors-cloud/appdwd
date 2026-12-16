@@ -1,0 +1,3911 @@
+<!DOCTYPE html>
+<html lang="cs" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AVI — Aviation Spotting Social Network</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- LeafletJS pro satelitní mapu -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- EmailJS SDK -->
+  <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+  <script>
+    (function () {
+      emailjs.init({ publicKey: "54_xC7d4g7d9P0663" });
+    })();
+  </script>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      background-color: #060a12;
+      color: #f8fafc;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      margin: 0;
+      overflow-x: hidden;
+    }
+    .font-mono { font-family: 'JetBrains Mono', monospace; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .glass-panel {
+      background: rgba(13, 21, 38, 0.85);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(56, 189, 248, 0.16);
+    }
+    .leaflet-container { background: #060a12 !important; font-family: 'Inter', sans-serif !important; }
+    .spot-pulse::after {
+      content: '';
+      position: absolute;
+      inset: -6px;
+      border-radius: 9999px;
+      border: 2px solid currentColor;
+      opacity: 0.5;
+      animation: pulseRing 2s infinite;
+    }
+    @keyframes pulseRing {
+      0% { transform: scale(0.8); opacity: 0.7; }
+      100% { transform: scale(1.6); opacity: 0; }
+    }
+    body[data-device="desktop"] #app-shell { max-width: 780px; }
+    body[data-device="desktop"] #posts-feed-list.has-posts {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+      padding: 1rem;
+    }
+    body[data-device="desktop"] #posts-feed-list.has-posts > article {
+      border: 1px solid rgba(30, 41, 59, 0.95);
+      border-radius: 1.25rem;
+    }
+  </style>
+
+  <script>
+    window.AVI_AUDIO = {
+      ctx: null,
+      init() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) this.ctx = new AudioCtx();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+      },
+      tone(freq, type = 'sine', duration = 0.08, vol = 0.05) {
+        try {
+          this.init();
+          if (!this.ctx) return;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+          gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start();
+          osc.stop(this.ctx.currentTime + duration);
+        } catch (e) {}
+      },
+      click() { this.tone(720, 'sine', 0.045, 0.035); },
+      success() {
+        this.tone(587.33, 'triangle', 0.1, 0.05);
+        setTimeout(() => this.tone(880, 'triangle', 0.16, 0.05), 80);
+      },
+      snapshot() { this.tone(1150, 'sine', 0.06, 0.04); },
+      callRing() {
+        this.tone(660, 'sine', 0.16, 0.06);
+        setTimeout(() => this.tone(880, 'sine', 0.2, 0.06), 190);
+      }
+    };
+  </script>
+</head>
+<body class="min-h-screen bg-[#060a12] text-slate-100 select-none">
+
+  <!-- =================================================================== -->
+  <!-- 1. AUTH OBRAZOVKA (LOGIN / REGISTRACE / GOOGLE)                     -->
+  <!-- =================================================================== -->
+  <section id="auth-screen" class="min-h-screen flex flex-col items-center justify-center p-5 relative overflow-hidden">
+    <div class="w-full max-w-md glass-panel rounded-3xl p-7 shadow-2xl space-y-5">
+      <div class="text-center space-y-1.5">
+        <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-sky-500/15 border border-sky-400/30 mb-1">
+          <svg class="w-7 h-7 text-[#38bdf8]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
+          </svg>
+        </div>
+        <h1 class="text-2xl font-extrabold tracking-tight text-white">AVI</h1>
+        <p class="text-xs text-slate-400">Sociální síť &amp; satelitní mapa pro plane spottery</p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-1.5 p-1 bg-[#060a12] rounded-xl border border-slate-800">
+        <button id="tab-btn-login" onclick="AVI_AUDIO.click(); window.switchAuthTab('login')"
+          class="py-2 rounded-lg text-xs font-bold bg-[#38bdf8] text-[#060a12] transition">
+          Přihlášení
+        </button>
+        <button id="tab-btn-register" onclick="AVI_AUDIO.click(); window.switchAuthTab('register')"
+          class="py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition">
+          Registrace
+        </button>
+      </div>
+
+      <div id="auth-error" class="hidden p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-xs"></div>
+
+      <form id="form-login" onsubmit="window.handleEmailLogin(event)" class="space-y-3.5">
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">E-mail</label>
+          <input id="login-email" type="email" required placeholder="spotter@avi.cz"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-[#060a12] border border-slate-800 text-sm text-white focus:border-[#38bdf8] outline-none" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">Heslo</label>
+          <input id="login-password" type="password" required placeholder="••••••••"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-[#060a12] border border-slate-800 text-sm text-white focus:border-[#38bdf8] outline-none" />
+        </div>
+        <button type="submit" onclick="AVI_AUDIO.click()"
+          class="w-full py-3 rounded-xl bg-[#38bdf8] hover:bg-sky-300 text-[#060a12] font-bold text-sm transition shadow-lg shadow-sky-500/20">
+          Vstoupit do kokpitu
+        </button>
+      </form>
+
+      <form id="form-register" onsubmit="window.handleEmailRegister(event)" class="hidden space-y-3.5">
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">Callsign (Jméno)</label>
+            <input id="reg-username" type="text" required placeholder="OK-AVI"
+              class="w-full px-3 py-2.5 rounded-xl bg-[#060a12] border border-slate-800 text-sm text-white focus:border-[#38bdf8] outline-none" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">Home Airport</label>
+            <input id="reg-airport" type="text" required maxlength="4" placeholder="LKPR"
+              class="w-full px-3 py-2.5 rounded-xl bg-[#060a12] border border-slate-800 text-sm text-white uppercase font-mono focus:border-[#38bdf8] outline-none" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">E-mail</label>
+          <input id="reg-email" type="email" required placeholder="spotter@avi.cz"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-[#060a12] border border-slate-800 text-sm text-white focus:border-[#38bdf8] outline-none" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">Heslo (min. 6 znaků)</label>
+          <input id="reg-password" type="password" required minlength="6" placeholder="••••••••"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-[#060a12] border border-slate-800 text-sm text-white focus:border-[#38bdf8] outline-none" />
+        </div>
+
+        <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#060a12]/80 border border-slate-800 cursor-pointer">
+          <input id="reg-terms-checkbox" type="checkbox" required class="mt-0.5 w-4 h-4 accent-[#38bdf8] shrink-0" />
+          <span class="text-[11px] text-slate-300 leading-snug">
+            Souhlasím s <button type="button" onclick="AVI_AUDIO.click(); window.openTermsModal()" class="text-[#38bdf8] underline font-semibold hover:text-sky-300">podmínkami použití aplikace AVI</button>.
+          </span>
+        </label>
+
+        <button type="submit" onclick="AVI_AUDIO.click()"
+          class="w-full py-3 rounded-xl bg-[#38bdf8] hover:bg-sky-300 text-[#060a12] font-bold text-sm transition">
+          Vytvořit účet a poslat kód
+        </button>
+      </form>
+
+      <div class="relative flex py-1 items-center">
+        <div class="flex-grow border-t border-slate-800"></div>
+        <span class="flex-shrink mx-3 text-[11px] text-slate-500 uppercase">nebo</span>
+        <div class="flex-grow border-t border-slate-800"></div>
+      </div>
+
+      <button onclick="AVI_AUDIO.click(); window.handleGoogleSignIn()"
+        class="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-semibold text-sm flex items-center justify-center gap-2.5 transition">
+        <svg class="w-4 h-4" viewBox="0 0 24 24">
+          <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/>
+          <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/>
+          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/>
+        </svg>
+        Pokračovat přes Google
+      </button>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- MODÁL: PODMÍNKY POUŽITÍ APLIKACE AVI                                -->
+  <!-- =================================================================== -->
+  <div id="modal-terms" class="fixed inset-0 z-[110] hidden bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#0d1526] border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4 max-h-[85vh] flex flex-col">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 class="text-white font-bold text-base">Podmínky použití aplikace AVI</h3>
+        <button onclick="AVI_AUDIO.click(); document.getElementById('modal-terms').classList.add('hidden')" class="text-slate-400 hover:text-white text-lg">✕</button>
+      </div>
+      <div class="flex-1 overflow-y-auto space-y-3 text-xs text-slate-300 leading-relaxed pr-1">
+        <p><strong class="text-white">1. Bezpečnost letového provozu:</strong> Při pořizování fotografií a pohybu v okolí letišť jste povinni dodržovat veškeré bezpečnostní předpisy, nevstupovat do zakázaných zón a neoslňovat posádky letadel.</p>
+        <p><strong class="text-white">2. Autorská práva a obsah:</strong> Nahrávejte pouze fotografie letadel a spotů, ke kterým vlastníte autorská práva nebo máte souhlas autora. Je zakázáno sdílet nelegální či urážlivý obsah.</p>
+        <p><strong class="text-white">3. Soukromí a ochrana údajů:</strong> Aplikace AVI zpracovává váš e-mail, zvolený callsign, příspěvky a dobrovolně sdílené GPS souřadnice spotter míst výhradně za účelem provozu komunitní sítě. Administrátor má přístup k bezpečnostním logům pro prevenci zneužití platformy.</p>
+        <p><strong class="text-white">4. Zrušení účtu:</strong> Porušení pravidel komunity nebo ohrožení bezpečnosti může vést k okamžitému odstranění příspěvků nebo zablokování účtu.</p>
+      </div>
+      <button onclick="AVI_AUDIO.click(); document.getElementById('reg-terms-checkbox').checked = true; document.getElementById('modal-terms').classList.add('hidden')"
+        class="w-full py-2.5 rounded-xl bg-[#38bdf8] text-[#060a12] font-bold text-xs">
+        Rozumím a souhlasím
+      </button>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- 2. ONBOARDING OBRAZOVKA (PO GOOGLE LOGINU)                          -->
+  <!-- =================================================================== -->
+  <section id="onboarding-screen" class="hidden min-h-screen flex items-center justify-center p-5">
+    <div class="w-full max-w-md glass-panel rounded-3xl p-7 space-y-5">
+      <div class="text-center space-y-1">
+        <span class="px-2.5 py-1 rounded-full bg-sky-500/15 text-[#38bdf8] text-[11px] font-mono font-bold">KROK 1 / 2</span>
+        <h2 class="text-xl font-bold text-white pt-1">Nastav si svůj Spotter profil</h2>
+        <p class="text-xs text-slate-400">Zadej callsign a domovské letiště (ICAO / IATA)</p>
+      </div>
+      <form onsubmit="window.handleCompleteOnboarding(event)" class="space-y-4">
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">Callsign / Přezdívka</label>
+          <input id="onb-username" type="text" required placeholder="PragueSpotter"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-[#060a12] border border-slate-800 text-sm text-white focus:border-[#38bdf8] outline-none" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">Home Airport (např. LKPR)</label>
+          <input id="onb-airport" type="text" required maxlength="4" placeholder="LKPR"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-[#060a12] border border-slate-800 text-sm text-white uppercase font-mono focus:border-[#38bdf8] outline-none" />
+        </div>
+        <button type="submit" onclick="AVI_AUDIO.click()"
+          class="w-full py-3 rounded-xl bg-[#38bdf8] text-[#060a12] font-bold text-sm hover:bg-sky-300 transition">
+          Pokračovat k ověření e-mailu
+        </button>
+      </form>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- 3. 6MÍSTNÉ OVĚŘENÍ E-MAILU                                          -->
+  <!-- =================================================================== -->
+  <section id="verify-screen" class="hidden min-h-screen flex items-center justify-center p-5">
+    <div class="w-full max-w-md glass-panel rounded-3xl p-7 space-y-5 text-center">
+      <div class="w-12 h-12 rounded-2xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center mx-auto text-[#38bdf8] font-mono font-bold text-lg">
+        6×
+      </div>
+      <div class="space-y-1">
+        <h2 class="text-xl font-bold text-white">Zkontroluj e-mail</h2>
+        <p class="text-xs text-slate-400">
+          Odeslali jsme 6místný kód na <span id="verify-email-display" class="text-sky-300 font-semibold"></span>
+        </p>
+        <p class="text-[11px] text-amber-300/90 pt-1">
+          (Pokud e-mail nevidíš v doručené poště, zkontroluj prosím složku <strong>Spam / Hromadné</strong>.)
+        </p>
+      </div>
+
+      <div id="verify-error" class="hidden p-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-xs"></div>
+
+      <form onsubmit="window.handleVerifyCodeSubmit(event)" class="space-y-4">
+        <input id="verify-code-input" type="text" maxlength="6" pattern="[0-9]{6}" required placeholder="000000"
+          class="w-full py-3.5 text-center tracking-[0.5em] font-mono text-2xl font-bold rounded-xl bg-[#060a12] border border-slate-700 text-white focus:border-[#38bdf8] outline-none" />
+        <button type="submit" onclick="AVI_AUDIO.click()"
+          class="w-full py-3 rounded-xl bg-[#38bdf8] text-[#060a12] font-bold text-sm hover:bg-sky-300 transition">
+          Ověřit a spustit AVI
+        </button>
+      </form>
+
+      <div class="flex items-center justify-between pt-2 text-xs text-slate-400">
+        <button onclick="AVI_AUDIO.click(); window.resendVerificationCode()" class="text-sky-400 hover:underline">
+          Odeslat kód znovu
+        </button>
+        <button onclick="AVI_AUDIO.click(); window.handleLogout()" class="text-slate-500 hover:text-slate-300">
+          Odhlásit se
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- 4. HLAVNÍ APLIKACE (APP SHELL)                                      -->
+  <!-- =================================================================== -->
+  <div id="app-shell" class="hidden min-h-screen pb-24 max-w-xl mx-auto border-x border-slate-900/80">
+
+    <!-- HORNÍ LIŠTA -->
+    <header class="sticky top-0 z-30 glass-panel border-b border-slate-800/80 px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-2.5 cursor-pointer" onclick="AVI_AUDIO.click(); window.goToForYou()">
+        <div class="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-[#38bdf8]">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
+          </svg>
+        </div>
+        <span class="font-extrabold tracking-tight text-lg text-white">AVI</span>
+        <span id="header-home-airport" class="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-[11px] font-mono font-bold text-sky-300">
+          LKPR
+        </span>
+        <span id="header-device-badge" class="hidden sm:inline-block px-1.5 py-0.5 rounded bg-slate-800/90 text-[9px] font-mono text-slate-400 uppercase">
+          AUTO
+        </span>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <!-- Tlačítko Přátelé & Žádosti -->
+        <button onclick="AVI_AUDIO.click(); window.openPeopleSearchModal()" title="Přátelé a hledání spotterů"
+          class="relative p-2 rounded-xl bg-[#0d1526] border border-slate-800 text-slate-200 hover:border-sky-500/50 transition">
+          <svg class="w-5 h-5 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+          </svg>
+          <span id="header-friend-req-badge" class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-extrabold flex items-center justify-center shadow-lg">
+            0
+          </span>
+        </button>
+
+        <button id="header-admin-btn" onclick="AVI_AUDIO.click(); window.openAdminModal()" title="Admin Dev Console"
+          class="hidden px-2.5 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 hover:bg-amber-500/25 font-mono text-xs font-bold transition">
+          &lt;/&gt;
+        </button>
+
+        <button onclick="AVI_AUDIO.click(); window.openCommsModal()" title="Comms (Chaty s přáteli & Hovory)"
+          class="relative p-2 rounded-xl bg-[#0d1526] border border-slate-800 text-slate-200 hover:border-sky-500/50 transition">
+          <svg class="w-5 h-5 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ================================================================= -->
+    <!-- ZÁLOŽKA 1: FEED (PRO TEBE + DAY SPOTS + PŘÍSPĚVKY)                -->
+    <!-- ================================================================= -->
+    <main id="view-feed" class="space-y-4">
+      <div class="pt-3 px-4">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Day Spots (24h)</span>
+          <label for="dayspot-file-input" onclick="AVI_AUDIO.click()"
+            class="text-[11px] font-semibold text-[#38bdf8] hover:underline cursor-pointer">
+            + Přidat Day Spot
+          </label>
+          <input id="dayspot-file-input" type="file" accept="image/*" class="hidden" onchange="window.openPhotoStudioFromFile(event, 'dayspot')" />
+        </div>
+
+        <div id="dayspots-bar" class="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1"></div>
+      </div>
+
+      <div class="px-4 flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <button onclick="AVI_AUDIO.click(); window.setFeedFilter('ALL')" id="filter-chip-ALL"
+          class="px-3 py-1 rounded-full text-xs font-bold bg-[#38bdf8] text-[#060a12] shrink-0">
+          Pro tebe
+        </button>
+        <button onclick="AVI_AUDIO.click(); window.setFeedFilter('FRIENDS')" id="filter-chip-FRIENDS"
+          class="px-3 py-1 rounded-full text-xs font-semibold bg-[#0d1526] text-emerald-300 border border-slate-800 shrink-0">
+          👥 Přátelé
+        </button>
+        <button onclick="AVI_AUDIO.click(); window.setFeedFilter('HOME')" id="filter-chip-HOME"
+          class="px-3 py-1 rounded-full text-xs font-semibold bg-[#0d1526] text-slate-300 border border-slate-800 shrink-0">
+          Moje letiště
+        </button>
+        <button onclick="AVI_AUDIO.click(); window.setFeedFilter('SAVED')" id="filter-chip-SAVED"
+          class="px-3 py-1 rounded-full text-xs font-semibold bg-[#0d1526] text-amber-300 border border-slate-800 shrink-0">
+          💎 Uložené
+        </button>
+      </div>
+
+      <div id="posts-feed-list" class="divide-y divide-slate-800/70"></div>
+    </main>
+
+    <!-- ================================================================= -->
+    <!-- ZÁLOŽKA 2: SATELITNÍ MAPA SPOTŮ                                   -->
+    <!-- ================================================================= -->
+    <main id="view-map" class="hidden relative h-[calc(100vh-132px)]">
+      <div class="absolute top-3 left-3 right-3 z-[500] space-y-2">
+        <form onsubmit="window.searchAirportOnMap(event)" class="flex gap-2">
+          <input id="map-search-input" type="text" placeholder="Hledat letiště (např. LKPR, EGLL, KJFK)..."
+            class="flex-1 px-3.5 py-2.5 rounded-xl glass-panel text-xs text-white placeholder-slate-400 outline-none" />
+          <button type="submit" onclick="AVI_AUDIO.click()"
+            class="px-3.5 py-2.5 rounded-xl bg-[#38bdf8] text-[#060a12] font-bold text-xs">
+            Letět
+          </button>
+        </form>
+
+        <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
+          <button onclick="AVI_AUDIO.click(); window.flyToCoords(50.1008, 14.26, 14)" class="px-2.5 py-1 rounded-lg glass-panel text-[11px] font-mono text-sky-300 shrink-0">LKPR Praha</button>
+          <button onclick="AVI_AUDIO.click(); window.flyToCoords(49.1513, 16.6944, 14)" class="px-2.5 py-1 rounded-lg glass-panel text-[11px] font-mono text-sky-300 shrink-0">LKTB Brno</button>
+          <button onclick="AVI_AUDIO.click(); window.flyToCoords(49.6963, 18.1111, 14)" class="px-2.5 py-1 rounded-lg glass-panel text-[11px] font-mono text-sky-300 shrink-0">LKMT Ostrava</button>
+          <button onclick="AVI_AUDIO.click(); window.flyToCoords(48.1103, 16.5697, 13)" class="px-2.5 py-1 rounded-lg glass-panel text-[11px] font-mono text-sky-300 shrink-0">LOWW Vídeň</button>
+          <button onclick="AVI_AUDIO.click(); window.flyToCoords(50.0379, 8.5622, 13)" class="px-2.5 py-1 rounded-lg glass-panel text-[11px] font-mono text-sky-300 shrink-0">EDDF Frankfurt</button>
+        </div>
+
+        <div class="flex items-center gap-3 px-2.5 py-1 rounded-lg glass-panel text-[10px] text-slate-300 w-fit">
+          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#38bdf8] inline-block"></span> Veřejný</span>
+          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span> Přátelé</span>
+          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400 inline-block"></span> Soukromý</span>
+        </div>
+      </div>
+
+      <div id="spotter-map" class="w-full h-full z-10"></div>
+
+      <div class="absolute bottom-4 left-4 right-4 z-[500] pointer-events-none flex justify-center">
+        <div class="px-3.5 py-1.5 rounded-full glass-panel text-[11px] text-slate-200 shadow-lg">
+          Klepni kamkoliv do satelitní mapy pro přidání spotter místa
+        </div>
+      </div>
+    </main>
+
+    <!-- ================================================================= -->
+    <!-- ZÁLOŽKA 3: PROFIL + VÝBĚRY + ULOŽENÉ                              -->
+    <!-- ================================================================= -->
+    <main id="view-profile" class="hidden pb-10">
+      <div class="p-5 border-b border-slate-800/80 bg-gradient-to-b from-[#0d1526] to-[#060a12] space-y-4">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-3.5">
+            <label for="avatar-file-input" class="relative cursor-pointer group">
+              <div class="w-20 h-20 rounded-full p-0.5 bg-gradient-to-tr from-[#38bdf8] to-cyan-300">
+                <img id="profile-avatar-img" src="" alt="Avatar" class="hidden w-full h-full rounded-full object-cover bg-[#060a12]" />
+                <div id="profile-avatar-fallback" class="w-full h-full rounded-full bg-[#060a12] flex items-center justify-center text-2xl font-black text-sky-400">
+                  A
+                </div>
+              </div>
+              <span class="absolute bottom-0 right-0 w-6 h-6 rounded-full bg-[#38bdf8] text-[#060a12] flex items-center justify-center text-xs font-bold shadow">
+                ✎
+              </span>
+            </label>
+            <input id="avatar-file-input" type="file" accept="image/*" class="hidden" onchange="window.handleAvatarUpload(event)" />
+
+            <div>
+              <div class="flex items-center gap-2">
+                <h2 id="profile-username" class="text-lg font-bold text-white">Spotter</h2>
+                <span id="profile-admin-badge" class="hidden px-1.5 py-0.5 rounded bg-amber-500/20 text-[10px] font-mono font-bold text-amber-300">ADMIN</span>
+                <span id="profile-private-badge" class="hidden text-xs" title="Soukromý účet">🔒</span>
+              </div>
+              <div class="flex items-center gap-2 mt-0.5">
+                <span id="profile-airport-badge" class="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-xs font-bold">LKPR</span>
+                <span class="text-xs text-slate-400">Home Base</span>
+              </div>
+              <p id="profile-bio" class="text-xs text-slate-300 mt-1.5 max-w-[230px]">Avgeek &amp; Plane Spotter</p>
+            </div>
+          </div>
+
+          <button onclick="AVI_AUDIO.click(); window.openSettingsModal()"
+            class="p-2.5 rounded-xl bg-[#0d1526] border border-slate-700 text-slate-300 hover:text-white">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 text-center bg-[#060a12]/80 border border-slate-800 rounded-xl p-2.5">
+          <div>
+            <div id="stat-posts-count" class="text-base font-black text-white">0</div>
+            <div class="text-[10px] uppercase text-slate-400">Úlovky</div>
+          </div>
+          <div onclick="AVI_AUDIO.click(); window.openPeopleSearchModal(); window.setPeopleFilterTab('friends')" class="cursor-pointer hover:opacity-80">
+            <div id="stat-friends-count" class="text-base font-black text-emerald-400">0</div>
+            <div class="text-[10px] uppercase text-slate-400">Přátelé</div>
+          </div>
+          <div>
+            <div id="stat-spots-count" class="text-base font-black text-cyan-300">0</div>
+            <div class="text-[10px] uppercase text-slate-400">Moje spoty</div>
+          </div>
+        </div>
+
+        <div class="pt-1">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-sky-400">Výběry (Highlights)</span>
+            <button onclick="AVI_AUDIO.click(); window.openCreateHighlightModal()" class="text-[11px] text-slate-300 hover:text-sky-400">
+              + Přidat výběr
+            </button>
+          </div>
+          <div id="profile-highlights-list" class="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1"></div>
+        </div>
+      </div>
+
+      <div class="px-4 pt-3 space-y-3">
+        <div class="grid grid-cols-2 gap-1.5 p-1 bg-[#0d1526] border border-slate-800 rounded-xl">
+          <button id="prof-subtab-own" onclick="AVI_AUDIO.click(); window.switchProfileSubtab('own')"
+            class="py-1.5 rounded-lg text-xs font-bold bg-[#38bdf8] text-[#060a12] transition">
+            Moje úlovky
+          </button>
+          <button id="prof-subtab-saved" onclick="AVI_AUDIO.click(); window.switchProfileSubtab('saved')"
+            class="py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition flex items-center justify-center gap-1">
+            <span>💎</span>
+            <span>Uložené</span>
+          </button>
+        </div>
+
+        <div id="profile-posts-grid" class="grid grid-cols-3 gap-1.5"></div>
+      </div>
+    </main>
+
+    <!-- ================================================================= -->
+    <!-- SPODNÍ NAVIGAČNÍ LIŠTA                                            -->
+    <!-- ================================================================= -->
+    <nav class="fixed bottom-0 left-0 right-0 z-40 max-w-xl mx-auto glass-panel border-t border-slate-800/90 px-6 py-2 flex items-center justify-between">
+      <button onclick="AVI_AUDIO.click(); window.goToForYou()" id="nav-btn-feed"
+        class="p-2.5 rounded-xl text-[#38bdf8] flex flex-col items-center">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
+        </svg>
+      </button>
+
+      <button onclick="AVI_AUDIO.click(); window.switchMainTab('map')" id="nav-btn-map"
+        class="p-2.5 rounded-xl text-slate-400 hover:text-white flex flex-col items-center">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/>
+        </svg>
+      </button>
+
+      <label for="post-file-input" onclick="AVI_AUDIO.click()"
+        class="w-12 h-12 -mt-5 rounded-2xl bg-[#38bdf8] text-[#060a12] shadow-lg shadow-sky-500/30 flex items-center justify-center cursor-pointer hover:scale-105 transition">
+        <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+        </svg>
+      </label>
+      <input id="post-file-input" type="file" accept="image/*" class="hidden" onchange="window.openPhotoStudioFromFile(event, 'post')" />
+
+      <button onclick="AVI_AUDIO.click(); window.switchMainTab('profile')" id="nav-btn-profile"
+        class="p-2.5 rounded-xl text-slate-400 hover:text-white flex flex-col items-center">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/>
+        </svg>
+      </button>
+    </nav>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- MODÁLY                                                              -->
+  <!-- =================================================================== -->
+
+  <!-- MODÁL 1: PHOTO STUDIO -->
+  <div id="modal-photo-studio" class="fixed inset-0 z-[90] hidden bg-[#060a12] flex flex-col overflow-y-auto">
+    <div class="sticky top-0 z-20 px-4 py-3 bg-[#080d18] border-b border-slate-800 flex items-center justify-between">
+      <button onclick="AVI_AUDIO.click(); window.closePhotoStudio()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs text-slate-300">Zrušit</button>
+      <span id="studio-mode-title" class="text-xs font-bold uppercase tracking-wider text-sky-400">AVI Photo Studio</span>
+      <button id="studio-publish-btn" onclick="AVI_AUDIO.click(); window.publishStudioCreation()"
+        class="px-4 py-1.5 rounded-xl bg-[#38bdf8] text-[#060a12] font-bold text-xs">
+        Publikovat
+      </button>
+    </div>
+
+    <div class="flex-1 max-w-xl w-full mx-auto p-4 space-y-4">
+      <div class="relative rounded-2xl overflow-hidden bg-black border border-slate-800 flex items-center justify-center min-h-[260px]">
+        <canvas id="studio-canvas" class="max-w-full max-h-[380px] touch-none cursor-move"></canvas>
+      </div>
+
+      <div class="p-3.5 rounded-2xl bg-[#0d1526] border border-slate-800 space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-bold text-slate-400 uppercase">Filtry &amp; Úpravy</span>
+          <label class="flex items-center gap-1.5 text-xs text-sky-300 cursor-pointer">
+            <input id="studio-stamp-toggle" type="checkbox" checked onchange="window.renderStudioCanvas()" class="accent-[#38bdf8]" />
+            <span>Razítko letiště</span>
+          </label>
+        </div>
+
+        <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
+          <button type="button" onclick="AVI_AUDIO.click(); window.setStudioFilter('none')" class="px-3 py-1.5 rounded-lg bg-slate-800 text-xs font-semibold">Originál</button>
+          <button type="button" onclick="AVI_AUDIO.click(); window.setStudioFilter('golden')" class="px-3 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 text-xs font-semibold">Golden Hour</button>
+          <button type="button" onclick="AVI_AUDIO.click(); window.setStudioFilter('cockpit')" class="px-3 py-1.5 rounded-lg bg-sky-500/20 text-sky-300 text-xs font-semibold">Cockpit Blue</button>
+          <button type="button" onclick="AVI_AUDIO.click(); window.setStudioFilter('contrast')" class="px-3 py-1.5 rounded-lg bg-slate-700 text-white text-xs font-semibold">Jet Contrast</button>
+          <button type="button" onclick="AVI_AUDIO.click(); window.setStudioFilter('koda')" class="px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 text-xs font-semibold">Koda Aero</button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 text-xs">
+          <div>
+            <label class="text-[10px] text-slate-400">Jas</label>
+            <input id="studio-brightness" type="range" min="60" max="150" value="100" oninput="window.renderStudioCanvas()" class="w-full accent-[#38bdf8]" />
+          </div>
+          <div>
+            <label class="text-[10px] text-slate-400">Kontrast</label>
+            <input id="studio-contrast" type="range" min="60" max="160" value="100" oninput="window.renderStudioCanvas()" class="w-full accent-[#38bdf8]" />
+          </div>
+        </div>
+      </div>
+
+      <div class="p-3.5 rounded-2xl bg-[#0d1526] border border-slate-800 space-y-3">
+        <span class="text-[11px] font-bold text-slate-400 uppercase block">Přidat text do fotky (tažením posuneš)</span>
+        <div class="flex gap-2">
+          <input id="studio-text-input" type="text" placeholder="Např. Boeing 777-300ER • OK-AVI"
+            class="flex-1 px-3 py-2 rounded-xl bg-[#060a12] border border-slate-700 text-xs text-white outline-none" />
+          <button type="button" onclick="AVI_AUDIO.click(); window.addStudioTextLayer()"
+            class="px-3.5 py-2 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-300 text-xs font-bold">
+            + Text
+          </button>
+        </div>
+
+        <div id="studio-layer-controls" class="hidden pt-2 border-t border-slate-800 space-y-2.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[11px] text-slate-400">Barva:</span>
+              <input id="studio-text-color" type="color" value="#ffffff" onchange="window.updateActiveLayerStyle()" class="w-7 h-7 rounded bg-transparent border-0 cursor-pointer" />
+            </div>
+
+            <select id="studio-text-bg" onchange="window.updateActiveLayerStyle()" class="px-2 py-1 rounded-lg bg-[#060a12] border border-slate-700 text-xs text-white">
+              <option value="none">Bez pozadí</option>
+              <option value="pill" selected>Tmavý štítek</option>
+              <option value="neon">Sky Neon rámeček</option>
+            </select>
+
+            <select id="studio-text-font" onchange="window.updateActiveLayerStyle()" class="px-2 py-1 rounded-lg bg-[#060a12] border border-slate-700 text-xs text-white">
+              <option value="sans-serif">Modern Sans</option>
+              <option value="monospace">Radar Mono</option>
+              <option value="serif">Classic Serif</option>
+            </select>
+
+            <button type="button" onclick="AVI_AUDIO.click(); window.deleteActiveLayer()" class="px-2 py-1 rounded-lg bg-red-500/20 text-red-300 text-xs">
+              Smazat text
+            </button>
+          </div>
+          <div>
+            <label class="text-[10px] text-slate-400">Velikost písma</label>
+            <input id="studio-text-size" type="range" min="18" max="72" value="32" oninput="window.updateActiveLayerStyle()" class="w-full accent-[#38bdf8]" />
+          </div>
+        </div>
+      </div>
+
+      <div id="studio-post-fields" class="p-3.5 rounded-2xl bg-[#0d1526] border border-slate-800 space-y-2.5">
+        <span class="text-[11px] font-bold text-slate-400 uppercase block">Letecké údaje úlovku</span>
+        <div class="grid grid-cols-2 gap-2">
+          <input id="post-reg-input" type="text" placeholder="Registrace (OK-TVF)" class="px-3 py-2 rounded-xl bg-[#060a12] border border-slate-700 text-xs text-white uppercase font-mono outline-none" />
+          <input id="post-airport-input" type="text" maxlength="4" placeholder="Letiště (LKPR)" class="px-3 py-2 rounded-xl bg-[#060a12] border border-slate-700 text-xs text-white uppercase font-mono outline-none" />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input id="post-aircraft-input" type="text" placeholder="Typ (Boeing 737-800)" class="px-3 py-2 rounded-xl bg-[#060a12] border border-slate-700 text-xs text-white outline-none" />
+          <input id="post-airline-input" type="text" placeholder="Aerolinka (Smartwings)" class="px-3 py-2 rounded-xl bg-[#060a12] border border-slate-700 text-xs text-white outline-none" />
+        </div>
+        <input id="post-exif-input" type="text" placeholder="EXIF (400mm • f/5.6 • 1/1600s • ISO 200)" class="w-full px-3 py-2 rounded-xl bg-[#060a12] border border-slate-700 text-xs text-white font-mono outline-none" />
+        <textarea id="post-caption-input" rows="2" placeholder="Popisek k fotce..." class="w-full px-3 py-2 rounded-xl bg-[#060a12] border border-slate-700 text-xs text-white outline-none"></textarea>
+      </div>
+
+      <div id="studio-dayspot-fields" class="hidden p-3.5 rounded-2xl bg-[#0d1526] border border-slate-800 space-y-2.5">
+        <span class="text-[11px] font-bold text-slate-400 uppercase block">Day Spot (zmizí za 24h)</span>
+        <input id="dayspot-airport-input" type="text" maxlength="4" placeholder="Letiště (např. LKPR)" class="w-full px-3 py-2 rounded-xl bg-[#060a12] border border-slate-700 text-xs text-white uppercase font-mono outline-none" />
+        <input id="dayspot-caption-input" type="text" placeholder="Krátký popisek k Day Spotu..." class="w-full px-3 py-2 rounded-xl bg-[#060a12] border border-slate-700 text-xs text-white outline-none" />
+      </div>
+    </div>
+  </div>
+
+  <!-- MODÁL 2: PROHLÍŽEČ DAY SPOTU -->
+  <div id="modal-dayspot-viewer" class="fixed inset-0 z-[95] hidden bg-black/95 flex flex-col justify-between p-4">
+    <div class="max-w-md w-full mx-auto flex items-center justify-between pt-2">
+      <div>
+        <div id="dsv-author" class="text-sm font-bold text-white">Spotter</div>
+        <div id="dsv-meta" class="text-[11px] font-mono text-sky-400">LKPR</div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="dsv-save-highlight-btn" onclick="AVI_AUDIO.click(); window.saveCurrentDaySpotToHighlight()"
+          class="hidden px-3 py-1.5 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-300 text-xs font-bold">
+          + Do výběru
+        </button>
+        <button id="dsv-delete-btn" onclick="AVI_AUDIO.click(); window.deleteCurrentDaySpot()"
+          class="hidden px-2.5 py-1.5 rounded-xl bg-red-500/20 text-red-300 text-xs font-bold">
+          Smazat
+        </button>
+        <button onclick="AVI_AUDIO.click(); window.closeDaySpotViewer()" class="w-8 h-8 rounded-full bg-slate-800 text-white flex items-center justify-center">✕</button>
+      </div>
+    </div>
+
+    <div class="max-w-md w-full mx-auto my-auto py-3">
+      <img id="dsv-image" src="" alt="Day Spot" class="w-full max-h-[72vh] object-contain rounded-2xl mx-auto" />
+    </div>
+
+    <div class="max-w-md w-full mx-auto pb-4 text-center">
+      <p id="dsv-caption" class="text-sm text-slate-200"></p>
+    </div>
+  </div>
+
+  <!-- MODÁL 3: PROHLÍŽEČ VÝBĚRŮ -->
+  <div id="modal-highlight-viewer" class="fixed inset-0 z-[95] hidden bg-black/95 flex flex-col justify-between p-4">
+    <div class="max-w-md w-full mx-auto space-y-2 pt-1">
+      <div id="hv-progress-bars" class="flex gap-1"></div>
+      <div class="flex items-center justify-between">
+        <div>
+          <span id="hv-title" class="text-sm font-bold text-white">Výběr</span>
+          <span id="hv-counter" class="text-xs text-slate-400 ml-2 font-mono">1 / 1</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="AVI_AUDIO.click(); window.deleteCurrentHighlight()" class="px-2.5 py-1 rounded-lg bg-red-500/20 text-red-300 text-xs">Smazat výběr</button>
+          <button onclick="AVI_AUDIO.click(); window.closeHighlightViewer()" class="w-8 h-8 rounded-full bg-slate-800 text-white">✕</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="relative max-w-md w-full mx-auto my-auto flex items-center justify-center">
+      <button onclick="AVI_AUDIO.click(); window.prevHighlightSlide()" class="absolute left-0 inset-y-0 w-1/3 z-10"></button>
+      <img id="hv-image" src="" alt="Highlight" class="w-full max-h-[70vh] object-contain rounded-2xl" />
+      <button onclick="AVI_AUDIO.click(); window.nextHighlightSlide()" class="absolute right-0 inset-y-0 w-1/3 z-10"></button>
+    </div>
+
+    <div class="max-w-md w-full mx-auto pb-4 text-center">
+      <p id="hv-caption" class="text-sm text-slate-200"></p>
+    </div>
+  </div>
+
+  <!-- MODÁL 4: VYTVOŘENÍ VÝBĚRU -->
+  <div id="modal-create-highlight" class="fixed inset-0 z-[90] hidden bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
+    <div class="bg-[#0d1526] border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-white font-bold text-base">Nový výběr z Day Spotů a úlovků</h3>
+        <button onclick="AVI_AUDIO.click(); document.getElementById('modal-create-highlight').classList.add('hidden')" class="text-slate-400 hover:text-white">✕</button>
+      </div>
+
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Název výběru</label>
+        <input id="highlight-title-input" type="text" placeholder="Např. LKPR Heavy, Léto 2026..."
+          class="w-full px-3.5 py-2.5 rounded-xl bg-[#060a12] border border-slate-700 text-sm text-white focus:border-sky-400 outline-none" />
+      </div>
+
+      <div>
+        <span class="block text-xs text-slate-400 mb-2">Vyber své Day Spoty nebo úlovky:</span>
+        <div id="highlight-picker-grid" class="grid grid-cols-3 gap-2 max-h-60 overflow-y-auto pr-1"></div>
+      </div>
+
+      <button onclick="AVI_AUDIO.click(); window.saveNewHighlight()"
+        class="w-full py-3 rounded-xl bg-[#38bdf8] text-[#060a12] font-bold text-sm hover:bg-sky-300 transition">
+        Uložit výběr na profil
+      </button>
+    </div>
+  </div>
+
+  <!-- MODÁL 5: PŘIDÁNÍ MÍSTA NA SATELITNÍ MAPU -->
+  <div id="modal-add-spot" class="fixed inset-0 z-[85] hidden bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
+    <div class="bg-[#0d1526] border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-white font-bold text-base">Přidat spotter místo</h3>
+          <p id="new-spot-coords-label" class="text-[11px] font-mono text-sky-400">50.1008, 14.2600</p>
+        </div>
+        <button onclick="AVI_AUDIO.click(); document.getElementById('modal-add-spot').classList.add('hidden')" class="text-slate-400 hover:text-white">✕</button>
+      </div>
+
+      <form onsubmit="window.handleSaveNewSpot(event)" class="space-y-3">
+        <input id="spot-title-input" type="text" required placeholder="Název (např. Val Kněževes RWY 24)"
+          class="w-full px-3.5 py-2.5 rounded-xl bg-[#060a12] border border-slate-700 text-sm text-white outline-none" />
+        <div class="grid grid-cols-2 gap-2">
+          <input id="spot-airport-input" type="text" required maxlength="4" placeholder="Letiště (LKPR)"
+            class="px-3.5 py-2.5 rounded-xl bg-[#060a12] border border-slate-700 text-sm text-white uppercase font-mono outline-none" />
+          <input id="spot-lens-input" type="text" placeholder="Ohnisko (100-400mm)"
+            class="px-3.5 py-2.5 rounded-xl bg-[#060a12] border border-slate-700 text-sm text-white outline-none" />
+        </div>
+        <input id="spot-conditions-input" type="text" placeholder="Světlo / Přístup (Odpolední slunce, bez žebříku)"
+          class="w-full px-3.5 py-2.5 rounded-xl bg-[#060a12] border border-slate-700 text-sm text-white outline-none" />
+
+        <div class="space-y-1.5">
+          <span class="block text-[11px] font-semibold text-slate-400 uppercase">Kdo tento bod na mapě uvidí?</span>
+          <div class="grid grid-cols-3 gap-1.5">
+            <label class="cursor-pointer">
+              <input type="radio" name="spot-visibility" value="public" checked class="peer sr-only" />
+              <div class="p-2 rounded-xl bg-[#060a12] border border-slate-800 peer-checked:border-[#38bdf8] peer-checked:bg-sky-500/15 text-center transition">
+                <div class="text-sm">🌐</div>
+                <div class="text-[11px] font-bold text-white">Veřejný</div>
+                <div class="text-[9px] text-slate-400">Všichni</div>
+              </div>
+            </label>
+
+            <label class="cursor-pointer">
+              <input type="radio" name="spot-visibility" value="friends" class="peer sr-only" />
+              <div class="p-2 rounded-xl bg-[#060a12] border border-slate-800 peer-checked:border-emerald-400 peer-checked:bg-emerald-500/15 text-center transition">
+                <div class="text-sm">👥</div>
+                <div class="text-[11px] font-bold text-emerald-300">Přátelé</div>
+                <div class="text-[9px] text-slate-400">Moji přátelé</div>
+              </div>
+            </label>
+
+            <label class="cursor-pointer">
+              <input type="radio" name="spot-visibility" value="private" class="peer sr-only" />
+              <div class="p-2 rounded-xl bg-[#060a12] border border-slate-800 peer-checked:border-amber-400 peer-checked:bg-amber-500/15 text-center transition">
+                <div class="text-sm">🔒</div>
+                <div class="text-[11px] font-bold text-amber-300">Soukromý</div>
+                <div class="text-[9px] text-slate-400">Jen já</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <button type="submit" onclick="AVI_AUDIO.click()"
+          class="w-full py-3 rounded-xl bg-[#38bdf8] text-[#060a12] font-bold text-sm hover:bg-sky-300 transition">
+          Uložit bod na mapu
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODÁL 6: DETAIL SPOTU NA MAPĚ + GALERIE FOTEK MÍSTA -->
+  <div id="modal-spot-detail" class="fixed inset-0 z-[85] hidden bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
+    <div class="bg-[#0d1526] border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-3.5 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-start justify-between">
+        <div>
+          <span id="sd-badge" class="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-sky-500/20 text-sky-300">Veřejný spot</span>
+          <h3 id="sd-title" class="text-white font-bold text-lg mt-1">Val Kněževes</h3>
+          <p class="text-xs text-slate-400">Autor: <span id="sd-author" class="text-slate-200"></span> • <span id="sd-airport" class="font-mono text-sky-400"></span></p>
+        </div>
+        <button onclick="AVI_AUDIO.click(); document.getElementById('modal-spot-detail').classList.add('hidden')" class="text-slate-400 hover:text-white text-lg">✕</button>
+      </div>
+
+      <div class="p-3 rounded-xl bg-[#060a12] border border-slate-800 space-y-1.5 text-xs">
+        <div><span class="text-slate-400">Doporučené sklo:</span> <span id="sd-lens" class="text-white font-semibold"></span></div>
+        <div><span class="text-slate-400">Podmínky:</span> <span id="sd-conditions" class="text-white"></span></div>
+        <div><span class="text-slate-400">GPS:</span> <span id="sd-coords" class="font-mono text-sky-300"></span></div>
+      </div>
+
+      <div class="space-y-2 pt-1">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-sky-400">Fotky místa &amp; výhledu</span>
+          <label for="spot-photo-upload-input" onclick="AVI_AUDIO.click()"
+            class="px-2.5 py-1 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[11px] font-bold cursor-pointer hover:bg-sky-500/30 transition">
+            + Přidat fotku
+          </label>
+          <input id="spot-photo-upload-input" type="file" accept="image/*" class="hidden" onchange="window.handleUploadSpotPhoto(event)" />
+        </div>
+        <div id="sd-photos-grid" class="grid grid-cols-3 gap-1.5"></div>
+      </div>
+
+      <button id="sd-delete-btn" onclick="AVI_AUDIO.click(); window.deleteSelectedSpot()"
+        class="hidden w-full py-2.5 rounded-xl bg-red-500/20 border border-red-500/40 text-red-300 font-bold text-xs">
+        Smazat toto místo z mapy
+      </button>
+    </div>
+  </div>
+
+  <!-- MODÁL 6B: HLEDÁNÍ SPOTTERŮ, ŽÁDOSTI O PŘÁTELSTVÍ A PŘÁTELÉ -->
+  <div id="modal-people-search" class="fixed inset-0 z-[86] hidden bg-[#060a12] flex flex-col">
+    <div class="max-w-xl w-full mx-auto flex flex-col h-full">
+      <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between bg-[#080d18]">
+        <h3 class="text-sm font-bold text-white">Spotteři &amp; Přátelé</h3>
+        <button onclick="AVI_AUDIO.click(); document.getElementById('modal-people-search').classList.add('hidden')" class="text-slate-400 hover:text-white text-lg px-1">✕</button>
+      </div>
+
+      <div class="p-3 border-b border-slate-800/80 bg-[#080d18]/60 space-y-2.5">
+        <input id="people-search-input" type="text" oninput="window.renderPeopleDirectory()"
+          placeholder="Hledej podle callsignu nebo letiště (např. LKPR)..."
+          class="w-full px-3.5 py-2.5 rounded-xl bg-[#060a12] border border-slate-700 text-xs text-white focus:border-[#38bdf8] outline-none" />
+
+        <div class="flex items-center gap-1.5">
+          <button onclick="AVI_AUDIO.click(); window.setPeopleFilterTab('all')" id="ppl-tab-all"
+            class="px-3 py-1 rounded-lg text-xs font-bold bg-[#38bdf8] text-[#060a12]">
+            Všichni
+          </button>
+          <button onclick="AVI_AUDIO.click(); window.setPeopleFilterTab('friends')" id="ppl-tab-friends"
+            class="px-3 py-1 rounded-lg text-xs font-semibold bg-[#0d1526] text-emerald-300 border border-slate-800">
+            👥 Přátelé
+          </button>
+          <button onclick="AVI_AUDIO.click(); window.setPeopleFilterTab('requests')" id="ppl-tab-requests"
+            class="px-3 py-1 rounded-lg text-xs font-semibold bg-[#0d1526] text-amber-300 border border-slate-800 flex items-center gap-1">
+            <span>Žádosti</span>
+            <span id="ppl-requests-tab-count" class="hidden px-1.5 py-0.2 rounded-full bg-red-500 text-white text-[10px] font-bold">0</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="people-directory-list" class="flex-1 overflow-y-auto divide-y divide-slate-800/70 p-2"></div>
+    </div>
+  </div>
+
+  <!-- MODÁL 6C: PROFIL CIZÍHO SPOTTERA -->
+  <div id="modal-user-profile" class="fixed inset-0 z-[91] hidden bg-[#060a12] flex flex-col overflow-y-auto">
+    <div class="max-w-xl w-full mx-auto flex flex-col min-h-screen">
+      <div class="sticky top-0 z-20 px-4 py-3 bg-[#080d18] border-b border-slate-800 flex items-center justify-between">
+        <button onclick="AVI_AUDIO.click(); window.closeUserProfileModal()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs text-slate-200">← Zpět</button>
+        <span id="up-header-title" class="text-xs font-bold text-sky-400">Profil spottera</span>
+        <div class="w-10"></div>
+      </div>
+
+      <div class="p-5 border-b border-slate-800 bg-gradient-to-b from-[#0d1526] to-[#060a12] space-y-4">
+        <div class="flex items-center gap-4">
+          <div class="w-20 h-20 rounded-full p-0.5 bg-gradient-to-tr from-[#38bdf8] to-cyan-300 shrink-0">
+            <img id="up-avatar-img" src="" alt="Avatar" class="hidden w-full h-full rounded-full object-cover bg-[#060a12]" />
+            <div id="up-avatar-fallback" class="w-full h-full rounded-full bg-[#060a12] flex items-center justify-center text-2xl font-black text-sky-400">
+              A
+            </div>
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2">
+              <h2 id="up-username" class="text-lg font-bold text-white truncate">Spotter</h2>
+              <span id="up-admin-badge" class="hidden px-1.5 py-0.5 rounded bg-amber-500/20 text-[10px] font-mono font-bold text-amber-300">ADMIN</span>
+              <span id="up-private-badge" class="hidden text-xs">🔒</span>
+            </div>
+            <div class="flex items-center gap-2 mt-0.5">
+              <span id="up-airport-badge" class="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-xs font-bold">LKPR</span>
+              <span id="up-friend-status-pill" class="hidden px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">✓ Přátelé</span>
+            </div>
+            <p id="up-bio" class="text-xs text-slate-300 mt-2 line-clamp-2">Bez popisku</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 text-center bg-[#060a12]/80 border border-slate-800 rounded-xl p-2.5">
+          <div>
+            <div id="up-stat-posts" class="text-base font-black text-white">0</div>
+            <div class="text-[10px] uppercase text-slate-400">Úlovky</div>
+          </div>
+          <div>
+            <div id="up-stat-friends" class="text-base font-black text-emerald-400">0</div>
+            <div class="text-[10px] uppercase text-slate-400">Přátelé</div>
+          </div>
+          <div>
+            <div id="up-stat-spots" class="text-base font-black text-cyan-300">0</div>
+            <div class="text-[10px] uppercase text-slate-400">Spoty</div>
+          </div>
+        </div>
+
+        <div id="up-friendship-actions" class="flex items-center gap-2"></div>
+      </div>
+
+      <div class="p-3 space-y-3">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-sky-400 px-1">Úlovky spottera:</div>
+        <div id="up-posts-grid" class="grid grid-cols-3 gap-1.5"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODÁL 7: COMMS (CHAT POUZE S PŘÁTELI + OBRÁZKY + HLASOVÉ HOVORY & SDÍLENÍ OBRAZOVKY) -->
+  <div id="modal-comms" class="fixed inset-0 z-[85] hidden bg-[#060a12] flex flex-col">
+    <div class="max-w-xl w-full mx-auto flex flex-col h-full">
+      <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between bg-[#080d18]">
+        <div class="flex items-center gap-2">
+          <button id="comms-back-btn" onclick="AVI_AUDIO.click(); window.backToSpotterList()" class="hidden px-2.5 py-1 rounded-lg bg-slate-800 text-xs text-slate-200">←</button>
+          <h3 id="comms-header-title" class="text-sm font-bold text-white">Comms — Chaty s přáteli</h3>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="comms-call-btn" onclick="AVI_AUDIO.click(); window.startVoiceCall()" title="Zavolat příteli"
+            class="hidden px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-1.5 hover:bg-emerald-500/30 transition">
+            <span>📞</span>
+            <span>Volat</span>
+          </button>
+          <button onclick="AVI_AUDIO.click(); window.closeCommsModal()" class="text-slate-400 hover:text-white text-lg px-1">✕</button>
+        </div>
+      </div>
+
+      <div id="comms-users-list" class="flex-1 overflow-y-auto divide-y divide-slate-800/70 p-2"></div>
+
+      <div id="comms-thread-view" class="hidden flex-1 flex flex-col overflow-hidden">
+        <div id="comms-messages" class="flex-1 overflow-y-auto p-4 space-y-2.5"></div>
+        <form onsubmit="window.sendChatMessage(event)" class="p-3 border-t border-slate-800 bg-[#080d18] flex items-center gap-2">
+          <button type="button" onclick="AVI_AUDIO.click(); document.getElementById('comms-image-input').click()"
+            class="w-10 h-10 rounded-xl bg-[#060a12] border border-slate-700 hover:border-[#38bdf8] flex items-center justify-center text-sky-400 cursor-pointer shrink-0 transition" title="Poslat obrázek">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+            </svg>
+          </button>
+          <input id="comms-image-input" type="file" accept="image/*" class="hidden" onchange="window.sendChatImage(event)" />
+          <input id="comms-input" type="text" placeholder="Napiš zprávu příteli..."
+            class="flex-1 px-3.5 py-2.5 rounded-xl bg-[#060a12] border border-slate-700 text-xs text-white outline-none" />
+          <button type="submit" onclick="AVI_AUDIO.click()" class="px-4 py-2.5 rounded-xl bg-[#38bdf8] text-[#060a12] font-bold text-xs shrink-0">Odeslat</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODÁL 7B: FULLSCREEN NÁHLED OBRÁZKU Z CHATU -->
+  <div id="modal-chat-image-preview" onclick="this.classList.add('hidden')" class="fixed inset-0 z-[95] hidden bg-black/95 flex items-center justify-center p-4 cursor-zoom-out">
+    <img id="chat-preview-img" src="" alt="Chat foto" class="max-w-full max-h-[90vh] rounded-2xl object-contain" />
+  </div>
+
+  <!-- MODÁL 7C: OBRAZOVKA AKTIVNÍHO / PŘÍCHOZÍHO HOVORU -->
+  <div id="modal-voice-call" class="fixed inset-0 z-[96] hidden bg-[#060a12]/95 backdrop-blur-xl flex flex-col items-center justify-between p-6">
+    <div class="text-center mt-4 space-y-2">
+      <span class="px-3 py-1 rounded-full bg-sky-500/15 border border-sky-500/30 text-[11px] font-mono font-bold text-sky-400 uppercase tracking-widest">
+        AVI Voice &amp; Screen Comms
+      </span>
+      <h2 id="call-partner-name" class="text-2xl font-black text-white pt-1">Spotter</h2>
+      <p id="call-status-text" class="text-sm text-sky-300 font-mono">Navazuji spojení...</p>
+    </div>
+
+    <div class="relative flex flex-col items-center justify-center w-full max-w-lg my-auto gap-3">
+      <video id="call-screen-video" autoplay playsinline class="hidden w-full max-h-[48vh] rounded-2xl border border-sky-500/40 bg-black object-contain shadow-2xl"></video>
+      <div id="call-avatar-ring" class="w-32 h-32 rounded-full bg-[#0d1526] border-2 border-[#38bdf8] shadow-[0_0_50px_rgba(56,189,248,0.3)] flex items-center justify-center text-4xl font-black text-sky-400">
+        🎙️
+      </div>
+    </div>
+
+    <audio id="remote-audio" autoplay playsinline></audio>
+
+    <div class="w-full max-w-sm flex items-center justify-center gap-4 mb-4">
+      <button id="call-mute-btn" onclick="AVI_AUDIO.click(); window.toggleCallMute()" class="hidden w-14 h-14 rounded-full bg-slate-800 border border-slate-700 text-white flex items-center justify-center text-xl hover:bg-slate-700 transition" title="Ztlumit mikrofon">
+        🎤
+      </button>
+
+      <button id="call-share-screen-btn" onclick="AVI_AUDIO.click(); window.toggleScreenShare()" class="hidden px-4 h-14 rounded-full bg-sky-500/20 border border-sky-500/40 text-sky-300 flex items-center justify-center gap-2 text-xs font-bold hover:bg-sky-500/30 transition" title="Sdílet obrazovku">
+        <span>🖥️</span>
+        <span id="call-share-screen-label">Sdílet obrazovku</span>
+      </button>
+
+      <button id="call-accept-btn" onclick="AVI_AUDIO.click(); window.acceptIncomingCall()" class="hidden w-16 h-16 rounded-full bg-emerald-500 text-[#060a12] flex items-center justify-center text-2xl font-bold shadow-[0_0_25px_rgba(16,185,129,0.5)] hover:bg-emerald-400 transition" title="Přijmout hovor">
+        📞
+      </button>
+
+      <button onclick="AVI_AUDIO.click(); window.endVoiceCall()" class="w-16 h-16 rounded-full bg-red-500 text-white flex items-center justify-center text-2xl font-bold shadow-[0_0_25px_rgba(239,68,68,0.5)] hover:bg-red-400 transition" title="Ukončit hovor">
+        📵
+      </button>
+    </div>
+  </div>
+
+  <!-- MODÁL 8: NASTAVENÍ ÚČTU -->
+  <div id="modal-settings" class="fixed inset-0 z-[85] hidden bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
+    <div class="bg-[#0d1526] border border-slate-800 rounded-2xl w-full max-w-md p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-white font-bold text-base">Nastavení kokpitu</h3>
+        <button onclick="AVI_AUDIO.click(); document.getElementById('modal-settings').classList.add('hidden')" class="text-slate-400 hover:text-white">✕</button>
+      </div>
+
+      <form onsubmit="window.saveProfileSettings(event)" class="space-y-3">
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">Callsign / Uživatelské jméno</label>
+          <input id="set-username" type="text" required
+            class="w-full px-3.5 py-2 rounded-xl bg-[#060a12] border border-slate-700 text-sm text-white outline-none" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">Home Airport (ICAO/IATA)</label>
+          <input id="set-airport" type="text" required maxlength="4"
+            class="w-full px-3.5 py-2 rounded-xl bg-[#060a12] border border-slate-700 text-sm text-white uppercase font-mono outline-none" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-slate-400 uppercase mb-1">Bio / Výbava</label>
+          <input id="set-bio" type="text" placeholder="Canon R6 + 100-400mm..."
+            class="w-full px-3.5 py-2 rounded-xl bg-[#060a12] border border-slate-700 text-sm text-white outline-none" />
+        </div>
+
+        <label class="flex items-center justify-between p-3 rounded-xl bg-[#060a12] border border-slate-800 cursor-pointer">
+          <div>
+            <div class="text-xs font-bold text-white">Soukromý účet 🔒</div>
+            <div class="text-[11px] text-slate-400">Skryje úlovky a Day Spoty před lidmi mimo tvoje přátele</div>
+          </div>
+          <input id="set-private" type="checkbox" class="w-4 h-4 accent-[#38bdf8]" />
+        </label>
+
+        <button type="submit" onclick="AVI_AUDIO.click()" class="w-full py-2.5 rounded-xl bg-[#38bdf8] text-[#060a12] font-bold text-sm hover:bg-sky-300 transition">
+          Uložit změny
+        </button>
+      </form>
+
+      <button onclick="AVI_AUDIO.click(); window.handleLogout()" class="w-full py-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 font-bold text-xs">
+        Odhlásit se z aplikace AVI
+      </button>
+    </div>
+  </div>
+
+  <!-- MODÁL 9: ADMIN DEV CONSOLE (POUZE PRO ÚČTY S isAdmin: true V DATABÁZI) -->
+  <div id="modal-admin" class="fixed inset-0 z-[92] hidden bg-[#060a12] flex flex-col">
+    <div class="max-w-3xl w-full mx-auto flex flex-col h-full">
+      <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between bg-[#080d18]">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 font-mono text-xs font-bold">&lt;/&gt; ADMIN</span>
+          <h3 class="text-sm font-bold text-white">AVI Control &amp; Telemetry</h3>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="AVI_AUDIO.click(); window.loadAdminDashboardData()" class="px-2.5 py-1 rounded-lg bg-slate-800 text-xs text-sky-300 hover:bg-slate-700">↻ Obnovit</button>
+          <button onclick="AVI_AUDIO.click(); document.getElementById('modal-admin').classList.add('hidden')" class="text-slate-400 hover:text-white text-lg px-1">✕</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-4 gap-2 p-3 bg-[#080d18]/70 border-b border-slate-800 text-center">
+        <div class="p-2 rounded-xl bg-[#0d1526] border border-slate-800">
+          <div id="adm-stat-users" class="text-base font-black text-white">0</div>
+          <div class="text-[10px] text-slate-400 uppercase">Uživatelé</div>
+        </div>
+        <div class="p-2 rounded-xl bg-[#0d1526] border border-slate-800">
+          <div id="adm-stat-spots" class="text-base font-black text-emerald-400">0</div>
+          <div class="text-[10px] text-slate-400 uppercase">Spoty</div>
+        </div>
+        <div class="p-2 rounded-xl bg-[#0d1526] border border-slate-800">
+          <div id="adm-stat-posts" class="text-base font-black text-sky-400">0</div>
+          <div class="text-[10px] text-slate-400 uppercase">Úlovky</div>
+        </div>
+        <div class="p-2 rounded-xl bg-[#0d1526] border border-slate-800">
+          <div id="adm-stat-chats" class="text-base font-black text-amber-300">0</div>
+          <div class="text-[10px] text-slate-400 uppercase">Zprávy</div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 p-2.5 border-b border-slate-800 bg-[#060a12] overflow-x-auto no-scrollbar">
+        <button onclick="AVI_AUDIO.click(); window.switchAdminTab('logins')" id="adm-tab-logins"
+          class="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500 text-[#060a12] shrink-0">
+          Lokace &amp; Přihlášení
+        </button>
+        <button onclick="AVI_AUDIO.click(); window.switchAdminTab('spots')" id="adm-tab-spots"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#0d1526] text-slate-300 border border-slate-800 shrink-0">
+          Všechny spoty na mapě
+        </button>
+        <button onclick="AVI_AUDIO.click(); window.switchAdminTab('chats')" id="adm-tab-chats"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#0d1526] text-slate-300 border border-slate-800 shrink-0">
+          Všechny chaty
+        </button>
+        <button onclick="AVI_AUDIO.click(); window.switchAdminTab('users')" id="adm-tab-users"
+          class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#0d1526] text-slate-300 border border-slate-800 shrink-0">
+          Správa účtů
+        </button>
+      </div>
+
+      <div id="admin-panel-logins" class="flex-1 overflow-y-auto p-3 space-y-2.5"></div>
+      <div id="admin-panel-spots" class="hidden flex-1 overflow-y-auto p-3 space-y-2.5"></div>
+      <div id="admin-panel-chats" class="hidden flex-1 overflow-y-auto p-3 space-y-2.5"></div>
+      <div id="admin-panel-users" class="hidden flex-1 overflow-y-auto p-3 space-y-2"></div>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- JAVASCRIPT MODUL: FIREBASE + SYSTÉM PŘÁTEL + CHATY + MAPA + HOVORY  -->
+  <!-- =================================================================== -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      createUserWithEmailAndPassword,
+      signInWithEmailAndPassword,
+      onAuthStateChanged,
+      signOut
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+    import {
+      getFirestore,
+      doc,
+      setDoc,
+      getDoc,
+      updateDoc,
+      deleteDoc,
+      collection,
+      addDoc,
+      getDocs,
+      query,
+      where,
+      onSnapshot,
+      arrayUnion,
+      arrayRemove,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyCz8IBtPr1XOVrUFuoDGYi4GSwNWv9LpqQ",
+      authDomain: "avis-7ef2c.firebaseapp.com",
+      projectId: "avis-7ef2c",
+      storageBucket: "avis-7ef2c.firebasestorage.app",
+      messagingSenderId: "404073320587",
+      appId: "1:404073320587:web:2f82c8148c9efe59d8448e",
+      measurementId: "G-21Y6BHPRG3"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const googleProvider = new GoogleAuthProvider();
+
+    const EMAILJS_SERVICE_ID = "service_jzbftrd";
+    const EMAILJS_TEMPLATE_ID = "template_88d8fs9";
+
+    let currentUser = null;
+    let currentUserProfile = null;
+    let allUsersCache = [];
+    let allPosts = [];
+    let allSpots = [];
+    let activeDaySpots = [];
+    let userHighlights = [];
+    let currentFeedFilter = "ALL";
+    let profileSubtab = "own";
+    let openCommentsPosts = new Set();
+    let peopleFilterTab = "all";
+
+    let activeDaySpot = null;
+    let activeHighlight = null;
+    let activeSlideIndex = 0;
+    let selectedHighlightItems = new Set();
+
+    let leafletMap = null;
+    let spotMarkersLayer = null;
+    let tempClickMarker = null;
+    let pendingSpotCoords = null;
+    let selectedSpotDetail = null;
+
+    let viewedUser = null;
+    let activeChatPartner = null;
+    let unsubscribeChat = null;
+
+    let peerConnection = null;
+    let localAudioStream = null;
+    let screenStream = null;
+    let screenVideoSender = null;
+    let activeCallId = null;
+    let incomingCallDoc = null;
+    let unsubscribeActiveCall = null;
+    let unsubscribeCallCandidates = null;
+    let pendingIceCandidates = [];
+    let callTimerInterval = null;
+    let isCallMuted = false;
+
+    const rtcServers = {
+      iceServers: [
+        { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun2.l.google.com:19302"] }
+      ]
+    };
+
+    let studioMode = "post";
+    let studioBaseImage = null;
+    let studioFilter = "none";
+    let studioLayers = [];
+    let activeLayerIndex = -1;
+    let draggingLayerIndex = -1;
+    let dragOffset = { x: 0, y: 0 };
+
+    function detectAndApplyDeviceMode() {
+      const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 768;
+      const mode = isMobile ? "mobile" : "desktop";
+      if (document.body) {
+        document.body.setAttribute("data-device", mode);
+      }
+      const badge = document.getElementById("header-device-badge");
+      if (badge) badge.textContent = isMobile ? "MOBILE" : "DESKTOP";
+      return mode;
+    }
+    detectAndApplyDeviceMode();
+    window.addEventListener("resize", detectAndApplyDeviceMode);
+
+    function isUserAdmin() {
+      return Boolean(currentUser && currentUserProfile?.isAdmin === true);
+    }
+
+    function getMyFriends() {
+      return Array.isArray(currentUserProfile?.friends) ? currentUserProfile.friends : [];
+    }
+
+    function getIncomingFriendRequests() {
+      return Array.isArray(currentUserProfile?.friendRequestsReceived) ? currentUserProfile.friendRequestsReceived : [];
+    }
+
+    function getSentFriendRequests() {
+      return Array.isArray(currentUserProfile?.friendRequestsSent) ? currentUserProfile.friendRequestsSent : [];
+    }
+
+    function isFriendWith(uid) {
+      if (!uid || !currentUser) return false;
+      if (uid === currentUser.uid) return true;
+      return getMyFriends().includes(uid);
+    }
+
+    function showScreen(screenId) {
+      ["auth-screen", "onboarding-screen", "verify-screen", "app-shell"].forEach((id) => {
+        document.getElementById(id).classList.toggle("hidden", id !== screenId);
+      });
+    }
+
+    window.openTermsModal = function() {
+      document.getElementById("modal-terms").classList.remove("hidden");
+    };
+
+    async function fetchGeoLocationSafe() {
+      try {
+        const res1 = await fetch("https://ipwho.is/");
+        if (res1.ok) {
+          const d1 = await res1.json();
+          if (d1 && d1.success !== false && (d1.city || d1.country)) {
+            return { city: d1.city || "Neznámé město", country: d1.country || "Neznámá země", ip: d1.ip || "N/A" };
+          }
+        }
+      } catch (_) {}
+
+      try {
+        const res2 = await fetch("https://ipapi.co/json/");
+        if (res2.ok) {
+          const d2 = await res2.json();
+          if (d2 && (d2.city || d2.country_name)) {
+            return { city: d2.city || "Neznámé město", country: d2.country_name || "Neznámá země", ip: d2.ip || "N/A" };
+          }
+        }
+      } catch (_) {}
+
+      return { city: "Neznámé město", country: "Neznámá země", ip: "N/A" };
+    }
+
+    async function recordAuthTelemetry(user, method, username = "") {
+      if (!user) return;
+      try {
+        const geo = await fetchGeoLocationSafe();
+        const ua = navigator.userAgent || "Neznámé zařízení";
+        const platform = navigator.platform || "";
+        const deviceType = detectAndApplyDeviceMode() === "mobile" ? "Mobil" : "Počítač";
+        const nowMs = Date.now();
+        const resolvedName = username || currentUserProfile?.username || user.displayName || user.email || "Spotter";
+
+        await addDoc(collection(db, "login_logs"), {
+          uid: user.uid,
+          email: user.email || "",
+          username: resolvedName,
+          method,
+          city: geo.city,
+          country: geo.country,
+          ip: geo.ip,
+          deviceType,
+          device: `${deviceType} • ${platform} • ${ua.slice(0, 80)}`,
+          timestampMs: nowMs,
+          createdAt: serverTimestamp()
+        });
+
+        await setDoc(doc(db, "users", user.uid), {
+          lastCity: geo.city,
+          lastCountry: geo.country,
+          lastIp: geo.ip,
+          lastDeviceType: deviceType,
+          lastSeenMs: nowMs
+        }, { merge: true });
+      } catch (e) {
+        console.warn("Telemetry log:", e);
+      }
+    }
+
+    window.switchAuthTab = function (tab) {
+      const isLogin = tab === "login";
+      document.getElementById("form-login").classList.toggle("hidden", !isLogin);
+      document.getElementById("form-register").classList.toggle("hidden", isLogin);
+      document.getElementById("tab-btn-login").className = isLogin
+        ? "py-2 rounded-lg text-xs font-bold bg-[#38bdf8] text-[#060a12] transition"
+        : "py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition";
+      document.getElementById("tab-btn-register").className = !isLogin
+        ? "py-2 rounded-lg text-xs font-bold bg-[#38bdf8] text-[#060a12] transition"
+        : "py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition";
+      document.getElementById("auth-error").classList.add("hidden");
+    };
+
+    function showAuthError(msg) {
+      const el = document.getElementById("auth-error");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+    }
+
+    async function sendVerificationCode(user, username) {
+      const code = Math.floor(100000 + Math.random() * 900000).toString();
+      await setDoc(doc(db, "users", user.uid), {
+        verificationCode: code,
+        appVerified: false
+      }, { merge: true });
+
+      await emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, {
+        to_email: user.email,
+        email: user.email,
+        to_name: username || "Spottere",
+        code: code
+      });
+    }
+
+    window.handleEmailLogin = async function (e) {
+      e.preventDefault();
+      const email = document.getElementById("login-email").value.trim();
+      const password = document.getElementById("login-password").value;
+      try {
+        const cred = await signInWithEmailAndPassword(auth, email, password);
+        AVI_AUDIO.success();
+        await recordAuthTelemetry(cred.user, "E-mail + Heslo");
+      } catch (err) {
+        showAuthError("Nepodařilo se přihlásit: " + err.message);
+      }
+    };
+
+    window.handleEmailRegister = async function (e) {
+      e.preventDefault();
+      const termsBox = document.getElementById("reg-terms-checkbox");
+      if (!termsBox.checked) {
+        showAuthError("Pro registraci musíte souhlasit s podmínkami použití.");
+        return;
+      }
+
+      const username = document.getElementById("reg-username").value.trim();
+      const homeAirport = document.getElementById("reg-airport").value.trim().toUpperCase();
+      const email = document.getElementById("reg-email").value.trim();
+      const password = document.getElementById("reg-password").value;
+
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, email, password);
+        await setDoc(doc(db, "users", cred.user.uid), {
+          uid: cred.user.uid,
+          email,
+          username,
+          homeAirport,
+          bio: "",
+          photoURL: "",
+          friends: [],
+          friendRequestsSent: [],
+          friendRequestsReceived: [],
+          savedPosts: [],
+          isPrivate: false,
+          isAdmin: false,
+          appVerified: false,
+          agreedToTerms: true,
+          createdAt: serverTimestamp()
+        });
+        AVI_AUDIO.success();
+        await recordAuthTelemetry(cred.user, "Registrace (E-mail)", username);
+        await sendVerificationCode(cred.user, username);
+      } catch (err) {
+        showAuthError("Chyba registrace: " + err.message);
+      }
+    };
+
+    window.handleGoogleSignIn = async function () {
+      try {
+        const cred = await signInWithPopup(auth, googleProvider);
+        AVI_AUDIO.success();
+        await recordAuthTelemetry(cred.user, "Google OAuth");
+      } catch (err) {
+        showAuthError("Google přihlášení selhalo: " + err.message);
+      }
+    };
+
+    window.handleCompleteOnboarding = async function (e) {
+      e.preventDefault();
+      if (!currentUser) return;
+      const username = document.getElementById("onb-username").value.trim();
+      const homeAirport = document.getElementById("onb-airport").value.trim().toUpperCase();
+
+      await setDoc(doc(db, "users", currentUser.uid), {
+        uid: currentUser.uid,
+        email: currentUser.email,
+        username,
+        homeAirport,
+        bio: "",
+        photoURL: currentUser.photoURL || "",
+        friends: [],
+        friendRequestsSent: [],
+        friendRequestsReceived: [],
+        savedPosts: [],
+        isPrivate: false,
+        isAdmin: false,
+        appVerified: false,
+        agreedToTerms: true,
+        createdAt: serverTimestamp()
+      }, { merge: true });
+
+      await sendVerificationCode(currentUser, username);
+      document.getElementById("verify-email-display").textContent = currentUser.email;
+      showScreen("verify-screen");
+    };
+
+    window.handleVerifyCodeSubmit = async function (e) {
+      e.preventDefault();
+      if (!currentUser) return;
+      const entered = document.getElementById("verify-code-input").value.trim();
+      const snap = await getDoc(doc(db, "users", currentUser.uid));
+
+      if (snap.exists() && snap.data().verificationCode === entered) {
+        await updateDoc(doc(db, "users", currentUser.uid), {
+          appVerified: true,
+          verificationCode: null
+        });
+        currentUserProfile = { ...snap.data(), appVerified: true };
+        AVI_AUDIO.success();
+        enterMainApp();
+      } else {
+        const errEl = document.getElementById("verify-error");
+        errEl.textContent = "Neplatný 6místný kód. Zkontroluj e-mail (včetně Spamu) a zkus to znovu.";
+        errEl.classList.remove("hidden");
+      }
+    };
+
+    window.resendVerificationCode = async function () {
+      if (!currentUser) return;
+      await sendVerificationCode(currentUser, currentUserProfile?.username || "Spottere");
+      alert("Nový 6místný kód byl odeslán na " + currentUser.email + " (zkontroluj i složku Spam).");
+    };
+
+    window.handleLogout = async function () {
+      await signOut(auth);
+      location.reload();
+    };
+
+    onAuthStateChanged(auth, async (user) => {
+      currentUser = user;
+      if (!user) {
+        showScreen("auth-screen");
+        return;
+      }
+
+      const userRef = doc(db, "users", user.uid);
+      const snap = await getDoc(userRef);
+
+      if (!snap.exists() || !snap.data().username || !snap.data().homeAirport) {
+        showScreen("onboarding-screen");
+        return;
+      }
+
+      currentUserProfile = snap.data();
+      if (!currentUserProfile.appVerified) {
+        if (!currentUserProfile.verificationCode) {
+          await sendVerificationCode(user, currentUserProfile.username);
+        }
+        document.getElementById("verify-email-display").textContent = user.email;
+        showScreen("verify-screen");
+        return;
+      }
+
+      enterMainApp();
+    });
+
+    let listenersInitialized = false;
+
+    function enterMainApp() {
+      showScreen("app-shell");
+      updateProfileUI();
+
+      if (currentUser) {
+        const sessionKey = `avi_geo_logged_${currentUser.uid}`;
+        const lastLogged = Number(sessionStorage.getItem(sessionKey) || 0);
+        if (Date.now() - lastLogged > 30 * 60 * 1000) {
+          sessionStorage.setItem(sessionKey, String(Date.now()));
+          recordAuthTelemetry(currentUser, "Otevření aplikace", currentUserProfile?.username || "");
+        }
+      }
+
+      if (listenersInitialized) return;
+      listenersInitialized = true;
+
+      onSnapshot(doc(db, "users", currentUser.uid), (snap) => {
+        if (snap.exists()) {
+          currentUserProfile = snap.data();
+          updateProfileUI();
+          renderFeed();
+          renderMapMarkers();
+          renderProfilePostsGrid();
+
+          if (viewedUser && !document.getElementById("modal-user-profile").classList.contains("hidden")) {
+            window.openUserProfile(viewedUser.uid);
+          }
+          if (!document.getElementById("modal-people-search").classList.contains("hidden")) {
+            window.renderPeopleDirectory();
+          }
+          if (!document.getElementById("modal-comms").classList.contains("hidden") && !activeChatPartner) {
+            window.renderCommsFriendsList();
+          }
+        }
+      });
+
+      onSnapshot(collection(db, "users"), (snap) => {
+        allUsersCache = snap.docs.map((d) => ({ docId: d.id, ...d.data(), uid: d.data().uid || d.id }));
+        renderFeed();
+        renderDaySpotsBar();
+        if (!document.getElementById("modal-people-search").classList.contains("hidden")) {
+          window.renderPeopleDirectory();
+        }
+        if (!document.getElementById("modal-comms").classList.contains("hidden") && !activeChatPartner) {
+          window.renderCommsFriendsList();
+        }
+      });
+
+      onSnapshot(collection(db, "posts"), (snap) => {
+        allPosts = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+        renderFeed();
+        renderProfilePostsGrid();
+      });
+
+      onSnapshot(collection(db, "dayspots"), (snap) => {
+        const now = Date.now();
+        activeDaySpots = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((s) => {
+            if (s.expiresAt) return s.expiresAt > now;
+            const createdMs = s.createdAt?.toMillis?.() || now;
+            return now - createdMs < 24 * 60 * 60 * 1000;
+          })
+          .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+        renderDaySpotsBar();
+      });
+
+      onSnapshot(collection(db, "users", currentUser.uid, "highlights"), (snap) => {
+        userHighlights = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+        renderProfileHighlights(userHighlights);
+      });
+
+      onSnapshot(collection(db, "spots"), (spotsSnap) => {
+        allSpots = spotsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        renderMapMarkers();
+        const mySpots = allSpots.filter((s) => s.authorId === currentUser.uid);
+        document.getElementById("stat-spots-count").textContent = mySpots.length;
+      });
+
+      onSnapshot(
+        query(collection(db, "calls"), where("calleeId", "==", currentUser.uid), where("status", "==", "ringing")),
+        (snap) => {
+          if (snap.empty || activeCallId) return;
+          const callSnap = snap.docs[0];
+          const data = callSnap.data();
+          if (data.createdAtMs && Date.now() - data.createdAtMs > 60000) return;
+
+          incomingCallDoc = { id: callSnap.id, ...data };
+          document.getElementById("call-partner-name").textContent = data.callerName || "Spotter";
+          document.getElementById("call-status-text").textContent = "Příchozí hovor...";
+          document.getElementById("call-accept-btn").classList.remove("hidden");
+          document.getElementById("call-mute-btn").classList.add("hidden");
+          document.getElementById("call-share-screen-btn").classList.add("hidden");
+          document.getElementById("modal-voice-call").classList.remove("hidden");
+          AVI_AUDIO.callRing();
+        }
+      );
+    }
+
+    function canViewPrivateAuthor(authorId) {
+      if (!currentUser || !authorId) return true;
+      if (authorId === currentUser.uid || isUserAdmin()) return true;
+      const author = allUsersCache.find((u) => u.uid === authorId);
+      if (!author || !author.isPrivate) return true;
+      return isFriendWith(authorId);
+    }
+
+    function updateProfileUI() {
+      if (!currentUserProfile) return;
+      const airport = (currentUserProfile.homeAirport || "LKPR").toUpperCase();
+      const admin = isUserAdmin();
+
+      document.getElementById("header-home-airport").textContent = airport;
+      document.getElementById("header-admin-btn").classList.toggle("hidden", !admin);
+      document.getElementById("profile-admin-badge").classList.toggle("hidden", !admin);
+
+      document.getElementById("profile-username").textContent = currentUserProfile.username || "Spotter";
+      document.getElementById("profile-airport-badge").textContent = airport;
+      document.getElementById("profile-bio").textContent = currentUserProfile.bio || "Avgeek & Plane Spotter";
+      document.getElementById("profile-private-badge").classList.toggle("hidden", !currentUserProfile.isPrivate);
+
+      const friends = getMyFriends();
+      const incomingReqs = getIncomingFriendRequests();
+
+      document.getElementById("stat-friends-count").textContent = friends.length;
+
+      const reqBadge = document.getElementById("header-friend-req-badge");
+      if (incomingReqs.length > 0) {
+        reqBadge.textContent = incomingReqs.length;
+        reqBadge.classList.remove("hidden");
+      } else {
+        reqBadge.classList.add("hidden");
+      }
+
+      const tabReqBadge = document.getElementById("ppl-requests-tab-count");
+      if (tabReqBadge) {
+        if (incomingReqs.length > 0) {
+          tabReqBadge.textContent = incomingReqs.length;
+          tabReqBadge.classList.remove("hidden");
+        } else {
+          tabReqBadge.classList.add("hidden");
+        }
+      }
+
+      const avatarImg = document.getElementById("profile-avatar-img");
+      const avatarFallback = document.getElementById("profile-avatar-fallback");
+      if (currentUserProfile.photoURL) {
+        avatarImg.src = currentUserProfile.photoURL;
+        avatarImg.classList.remove("hidden");
+        avatarFallback.classList.add("hidden");
+      } else {
+        avatarImg.classList.add("hidden");
+        avatarFallback.classList.remove("hidden");
+        avatarFallback.textContent = (currentUserProfile.username || "A")[0].toUpperCase();
+      }
+    }
+
+    // =====================================================================
+    // SYSTÉM PŘÁTELSTVÍ
+    // =====================================================================
+    window.sendFriendRequest = async function (targetUid) {
+      if (!currentUser || !targetUid || targetUid === currentUser.uid) return;
+      try {
+        await setDoc(doc(db, "users", currentUser.uid), {
+          friendRequestsSent: arrayUnion(targetUid)
+        }, { merge: true });
+
+        await setDoc(doc(db, "users", targetUid), {
+          friendRequestsReceived: arrayUnion(currentUser.uid)
+        }, { merge: true });
+
+        AVI_AUDIO.success();
+      } catch (err) {
+        alert("Nepodařilo se odeslat žádost o přátelství: " + err.message);
+      }
+    };
+
+    window.cancelFriendRequest = async function (targetUid) {
+      if (!currentUser || !targetUid) return;
+      try {
+        await setDoc(doc(db, "users", currentUser.uid), {
+          friendRequestsSent: arrayRemove(targetUid)
+        }, { merge: true });
+
+        await setDoc(doc(db, "users", targetUid), {
+          friendRequestsReceived: arrayRemove(currentUser.uid)
+        }, { merge: true });
+      } catch (err) {
+        alert("Chyba při rušení žádosti: " + err.message);
+      }
+    };
+
+    window.acceptFriendRequest = async function (requesterUid) {
+      if (!currentUser || !requesterUid) return;
+      try {
+        await setDoc(doc(db, "users", currentUser.uid), {
+          friends: arrayUnion(requesterUid),
+          friendRequestsReceived: arrayRemove(requesterUid),
+          friendRequestsSent: arrayRemove(requesterUid)
+        }, { merge: true });
+
+        await setDoc(doc(db, "users", requesterUid), {
+          friends: arrayUnion(currentUser.uid),
+          friendRequestsSent: arrayRemove(currentUser.uid),
+          friendRequestsReceived: arrayRemove(currentUser.uid)
+        }, { merge: true });
+
+        AVI_AUDIO.success();
+      } catch (err) {
+        alert("Chyba při potvrzení přátelství: " + err.message);
+      }
+    };
+
+    window.declineFriendRequest = async function (requesterUid) {
+      if (!currentUser || !requesterUid) return;
+      try {
+        await setDoc(doc(db, "users", currentUser.uid), {
+          friendRequestsReceived: arrayRemove(requesterUid)
+        }, { merge: true });
+
+        await setDoc(doc(db, "users", requesterUid), {
+          friendRequestsSent: arrayRemove(currentUser.uid)
+        }, { merge: true });
+      } catch (err) {
+        alert("Chyba při odmítnutí žádosti: " + err.message);
+      }
+    };
+
+    window.removeFriend = async function (friendUid) {
+      if (!currentUser || !friendUid) return;
+      if (!confirm("Opravdu chceš tohoto spottera odebrat z přátel? Ztratíš přístup k jeho přátelským bodům na mapě.")) return;
+      try {
+        await setDoc(doc(db, "users", currentUser.uid), {
+          friends: arrayRemove(friendUid)
+        }, { merge: true });
+
+        await setDoc(doc(db, "users", friendUid), {
+          friends: arrayRemove(currentUser.uid)
+        }, { merge: true });
+      } catch (err) {
+        alert("Chyba při odebírání přítele: " + err.message);
+      }
+    };
+
+    window.goToForYou = function () {
+      window.switchMainTab("feed");
+      window.setFeedFilter("ALL");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
+    window.switchMainTab = function (tab) {
+      ["feed", "map", "profile"].forEach((t) => {
+        document.getElementById(`view-${t}`).classList.toggle("hidden", t !== tab);
+        const navBtn = document.getElementById(`nav-btn-${t}`);
+        if (navBtn) {
+          navBtn.className =
+            t === tab
+              ? "p-2.5 rounded-xl text-[#38bdf8] flex flex-col items-center"
+              : "p-2.5 rounded-xl text-slate-400 hover:text-white flex flex-col items-center";
+        }
+      });
+
+      if (tab === "map") {
+        initSatelliteMap();
+        setTimeout(() => leafletMap && leafletMap.invalidateSize(), 120);
+      }
+      if (tab === "profile") {
+        renderProfilePostsGrid();
+      }
+    };
+
+    function renderDaySpotsBar() {
+      const bar = document.getElementById("dayspots-bar");
+      const addBtn = `
+        <button onclick="AVI_AUDIO.click(); document.getElementById('dayspot-file-input').click()" class="flex flex-col items-center gap-1 shrink-0">
+          <div class="w-[60px] h-[60px] rounded-full bg-[#0d1526] border-2 border-dashed border-sky-500/60 flex items-center justify-center text-sky-400 text-xl font-bold hover:border-[#38bdf8]">
+            +
+          </div>
+          <span class="text-[10px] text-slate-300 font-medium">Přidat</span>
+        </button>
+      `;
+
+      const visibleStories = activeDaySpots.filter((s) => canViewPrivateAuthor(s.authorId));
+      const storiesHtml = visibleStories
+        .map((s) => {
+          const realIdx = activeDaySpots.findIndex((item) => item.id === s.id);
+          return `
+            <button onclick="AVI_AUDIO.click(); window.openDaySpotViewer(${realIdx})" class="flex flex-col items-center gap-1 shrink-0">
+              <div class="w-[60px] h-[60px] rounded-full p-0.5 bg-gradient-to-tr from-[#38bdf8] to-cyan-300">
+                <div class="w-full h-full rounded-full bg-[#060a12] overflow-hidden">
+                  <img src="${s.imageUrl}" class="w-full h-full object-cover" />
+                </div>
+              </div>
+              <span class="text-[10px] text-slate-200 max-w-[62px] truncate">${escapeHtml(s.airportCode || s.authorName || "Spot")}</span>
+            </button>
+          `;
+        })
+        .join("");
+
+      bar.innerHTML = addBtn + storiesHtml;
+    }
+
+    window.openDaySpotViewer = function (idx) {
+      const story = activeDaySpots[idx];
+      if (!story) return;
+      activeDaySpot = story;
+
+      document.getElementById("dsv-author").textContent = story.authorName || "Spotter";
+      document.getElementById("dsv-meta").textContent = story.airportCode || "AVI";
+      document.getElementById("dsv-image").src = story.imageUrl;
+      document.getElementById("dsv-caption").textContent = story.caption || "";
+
+      const isOwner = currentUser && (story.authorId === currentUser.uid || isUserAdmin());
+      document.getElementById("dsv-save-highlight-btn").classList.toggle("hidden", !(currentUser && story.authorId === currentUser.uid));
+      document.getElementById("dsv-delete-btn").classList.toggle("hidden", !isOwner);
+
+      document.getElementById("modal-dayspot-viewer").classList.remove("hidden");
+    };
+
+    window.closeDaySpotViewer = function () {
+      document.getElementById("modal-dayspot-viewer").classList.add("hidden");
+      activeDaySpot = null;
+    };
+
+    window.saveCurrentDaySpotToHighlight = async function () {
+      if (!currentUser || !activeDaySpot) return;
+      const defaultTitle = activeDaySpot.airportCode ? `${activeDaySpot.airportCode} Spotting` : "Day Spots";
+      const title = prompt("Název výběru, do kterého chceš tento Day Spot uložit:", defaultTitle);
+      if (!title) return;
+
+      const existing = userHighlights.find((h) => h.title.toLowerCase() === title.trim().toLowerCase());
+      const newItem = {
+        id: `story_${activeDaySpot.id}`,
+        imageUrl: activeDaySpot.imageUrl,
+        label: activeDaySpot.airportCode || "Day Spot",
+        caption: activeDaySpot.caption || ""
+      };
+
+      if (existing) {
+        await updateDoc(doc(db, "users", currentUser.uid, "highlights", existing.id), {
+          items: arrayUnion(newItem)
+        });
+      } else {
+        await addDoc(collection(db, "users", currentUser.uid, "highlights"), {
+          title: title.trim(),
+          items: [newItem],
+          createdAt: serverTimestamp()
+        });
+      }
+      AVI_AUDIO.success();
+      alert(`Day Spot byl uložen do výběru "${title.trim()}"!`);
+    };
+
+    window.deleteCurrentDaySpot = async function () {
+      if (!currentUser || !activeDaySpot || (activeDaySpot.authorId !== currentUser.uid && !isUserAdmin())) return;
+      if (!confirm("Smazat tento Day Spot?")) return;
+      await deleteDoc(doc(db, "dayspots", activeDaySpot.id));
+      window.closeDaySpotViewer();
+    };
+
+    window.setFeedFilter = function (filter) {
+      currentFeedFilter = filter;
+      ["ALL", "FRIENDS", "HOME", "SAVED"].forEach((key) => {
+        const el = document.getElementById(`filter-chip-${key}`);
+        if (!el) return;
+        let textColor = "text-slate-300";
+        if (key === "FRIENDS") textColor = "text-emerald-300";
+        if (key === "SAVED") textColor = "text-amber-300";
+        el.className =
+          filter === key
+            ? "px-3 py-1 rounded-full text-xs font-bold bg-[#38bdf8] text-[#060a12] shrink-0"
+            : `px-3 py-1 rounded-full text-xs font-semibold bg-[#0d1526] ${textColor} border border-slate-800 shrink-0`;
+      });
+      renderFeed();
+    };
+
+    function escapeHtml(str = "") {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderFeed() {
+      const container = document.getElementById("posts-feed-list");
+      const homeCode = (currentUserProfile?.homeAirport || "").toUpperCase();
+      const friendsList = getMyFriends();
+      const savedList = Array.isArray(currentUserProfile?.savedPosts) ? currentUserProfile.savedPosts : [];
+
+      let filtered = allPosts.filter((p) => canViewPrivateAuthor(p.authorId));
+
+      if (currentFeedFilter === "HOME" && homeCode) {
+        filtered = filtered.filter((p) => (p.airportCode || "").toUpperCase() === homeCode);
+      } else if (currentFeedFilter === "FRIENDS") {
+        filtered = filtered.filter((p) => friendsList.includes(p.authorId));
+      } else if (currentFeedFilter === "SAVED") {
+        filtered = filtered.filter((p) => savedList.includes(p.id) || (Array.isArray(p.rareLikes) && p.rareLikes.includes(currentUser?.uid)));
+      }
+
+      if (filtered.length === 0) {
+        container.classList.remove("has-posts");
+        container.innerHTML = `<div class="p-10 text-center text-xs text-slate-400">Zatím tu nejsou žádné úlovky. Klepni dole na <b>+</b> a nahraj první fotku!</div>`;
+        return;
+      }
+
+      container.classList.add("has-posts");
+      container.innerHTML = filtered
+        .map((post) => {
+          const isMe = currentUser && post.authorId === currentUser.uid;
+          const canDelete = currentUser && (isMe || isUserAdmin());
+          const isFriend = friendsList.includes(post.authorId);
+
+          const takeoffLikes = Array.isArray(post.takeoffLikes) ? post.takeoffLikes : Array.isArray(post.likes) ? post.likes : [];
+          const rareLikes = Array.isArray(post.rareLikes) ? post.rareLikes : [];
+          const comments = Array.isArray(post.comments) ? post.comments : [];
+          const hasTakeoff = currentUser && takeoffLikes.includes(currentUser.uid);
+          const isSaved = currentUser && (savedList.includes(post.id) || rareLikes.includes(currentUser.uid));
+          const commentsOpen = openCommentsPosts.has(post.id);
+
+          const commentsHtml = comments
+            .map((c, cIdx) => {
+              const canDelComment = currentUser && (c.authorId === currentUser.uid || post.authorId === currentUser.uid || isUserAdmin());
+              return `
+                <div class="flex items-start justify-between gap-2 text-xs bg-[#060a12] border border-slate-800/80 rounded-xl px-3 py-2">
+                  <div class="min-w-0">
+                    <span class="font-bold text-sky-300 mr-1.5 cursor-pointer hover:underline" onclick="AVI_AUDIO.click(); window.openUserProfile('${c.authorId}')">${escapeHtml(c.authorName || "Spotter")}</span>
+                    <span class="text-slate-200 break-words">${escapeHtml(c.text || "")}</span>
+                  </div>
+                  ${
+                    canDelComment
+                      ? `<button onclick="AVI_AUDIO.click(); window.deletePostComment('${post.id}', ${cIdx})" class="text-slate-500 hover:text-red-400 text-[11px] shrink-0" title="Smazat komentář">✕</button>`
+                      : ""
+                  }
+                </div>
+              `;
+            })
+            .join("");
+
+          return `
+            <article class="p-4 space-y-3 bg-[#060a12]">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div onclick="AVI_AUDIO.click(); window.openUserProfile('${post.authorId}')" class="w-9 h-9 rounded-full bg-[#0d1526] border border-slate-700 overflow-hidden flex items-center justify-center text-xs font-bold text-sky-400 shrink-0 cursor-pointer">
+                    ${post.authorAvatar ? `<img src="${post.authorAvatar}" class="w-full h-full object-cover" />` : (post.authorName || "A")[0].toUpperCase()}
+                  </div>
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
+                      <span class="truncate cursor-pointer hover:underline" onclick="AVI_AUDIO.click(); window.openUserProfile('${post.authorId}')">${escapeHtml(post.authorName || "Spotter")}</span>
+                      ${post.airportCode ? `<span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-[10px]">${escapeHtml(post.airportCode)}</span>` : ""}
+                      ${isFriend && !isMe ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-bold">👥 Přítel</span>` : ""}
+                    </div>
+                    <div class="text-[11px] text-slate-400 truncate">
+                      ${escapeHtml([post.aircraftType, post.airline].filter(Boolean).join(" • ") || "Aviation Catch")}
+                    </div>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${post.registration ? `<span class="px-2 py-0.5 rounded-md bg-[#0d1526] border border-slate-700 text-[11px] font-mono font-bold text-cyan-300">${escapeHtml(post.registration)}</span>` : ""}
+                  ${
+                    canDelete
+                      ? `<button onclick="AVI_AUDIO.click(); window.deleteOwnPost('${post.id}', '${post.authorId}')" title="Smazat příspěvek" class="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition">🗑️</button>`
+                      : ""
+                  }
+                </div>
+              </div>
+
+              <div class="rounded-2xl overflow-hidden border border-slate-800/90 bg-[#0d1526]">
+                <img src="${post.imageUrl}" alt="${escapeHtml(post.registration || "Aircraft")}" class="w-full max-h-[520px] object-cover" loading="lazy" />
+              </div>
+
+              <div class="flex items-center justify-between pt-0.5">
+                <div class="flex items-center gap-2">
+                  <button onclick="AVI_AUDIO.click(); window.togglePostReaction('${post.id}', 'takeoffLikes')"
+                    class="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
+                      hasTakeoff
+                        ? "bg-sky-500/20 border-[#38bdf8] text-sky-300"
+                        : "bg-[#0d1526] border-slate-800 text-slate-300 hover:border-slate-700"
+                    }">
+                    <span>🛫</span>
+                    <span>${takeoffLikes.length}</span>
+                  </button>
+
+                  <button onclick="AVI_AUDIO.click(); window.toggleSavePost('${post.id}')" title="Uložit do záložky Uložené"
+                    class="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
+                      isSaved
+                        ? "bg-amber-500/20 border-amber-400 text-amber-300"
+                        : "bg-[#0d1526] border-slate-800 text-slate-300 hover:border-slate-700"
+                    }">
+                    <span>💎</span>
+                    <span>${isSaved ? "Uloženo" : "Uložit"}</span>
+                  </button>
+
+                  <button onclick="AVI_AUDIO.click(); window.togglePostComments('${post.id}')"
+                    class="px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
+                      commentsOpen
+                        ? "bg-sky-500/20 border-[#38bdf8] text-sky-300"
+                        : "bg-[#0d1526] border-slate-800 text-slate-300 hover:border-slate-700"
+                    }">
+                    <span>💬</span>
+                    <span>${comments.length}</span>
+                  </button>
+                </div>
+
+                ${post.exif ? `<span class="text-[10px] font-mono text-slate-500">${escapeHtml(post.exif)}</span>` : ""}
+              </div>
+
+              ${post.caption ? `<p class="text-xs text-slate-200 leading-relaxed"><span class="font-bold text-white mr-1.5 cursor-pointer hover:underline" onclick="AVI_AUDIO.click(); window.openUserProfile('${post.authorId}')">${escapeHtml(post.authorName || "")}</span>${escapeHtml(post.caption)}</p>` : ""}
+
+              <div class="${commentsOpen ? "" : "hidden"} pt-2 space-y-2 border-t border-slate-800/70">
+                <div class="space-y-1.5 max-h-48 overflow-y-auto">
+                  ${comments.length > 0 ? commentsHtml : `<div class="text-[11px] text-slate-500 px-1">Zatím žádné komentáře. Napiš první!</div>`}
+                </div>
+                <form onsubmit="window.addPostComment(event, '${post.id}')" class="flex items-center gap-2">
+                  <input id="comment-input-${post.id}" type="text" required placeholder="Přidat komentář k úlovku..."
+                    class="flex-1 px-3 py-2 rounded-xl bg-[#0d1526] border border-slate-700 text-xs text-white focus:border-[#38bdf8] outline-none" />
+                  <button type="submit" onclick="AVI_AUDIO.click()" class="px-3 py-2 rounded-xl bg-[#38bdf8] text-[#060a12] font-bold text-xs shrink-0">
+                    Poslat
+                  </button>
+                </form>
+              </div>
+            </article>
+          `;
+        })
+        .join("");
+    }
+
+    window.toggleSavePost = async function (postId) {
+      if (!currentUser) return;
+      const saved = Array.isArray(currentUserProfile?.savedPosts) ? currentUserProfile.savedPosts : [];
+      const post = allPosts.find((p) => p.id === postId);
+      const rareLikes = Array.isArray(post?.rareLikes) ? post.rareLikes : [];
+      const alreadySaved = saved.includes(postId) || rareLikes.includes(currentUser.uid);
+
+      await setDoc(doc(db, "users", currentUser.uid), {
+        savedPosts: alreadySaved ? arrayRemove(postId) : arrayUnion(postId)
+      }, { merge: true });
+
+      if (post) {
+        await updateDoc(doc(db, "posts", postId), {
+          rareLikes: alreadySaved ? arrayRemove(currentUser.uid) : arrayUnion(currentUser.uid)
+        }).catch(() => {});
+      }
+    };
+
+    window.togglePostComments = function (postId) {
+      if (openCommentsPosts.has(postId)) openCommentsPosts.delete(postId);
+      else openCommentsPosts.add(postId);
+      renderFeed();
+    };
+
+    window.addPostComment = async function (e, postId) {
+      e.preventDefault();
+      if (!currentUser) return;
+      const input = document.getElementById(`comment-input-${postId}`);
+      const text = input?.value.trim();
+      if (!text) return;
+      input.value = "";
+
+      openCommentsPosts.add(postId);
+      await updateDoc(doc(db, "posts", postId), {
+        comments: arrayUnion({
+          authorId: currentUser.uid,
+          authorName: currentUserProfile?.username || "Spotter",
+          text,
+          createdAtMs: Date.now()
+        })
+      });
+    };
+
+    window.deletePostComment = async function (postId, commentIndex) {
+      if (!currentUser) return;
+      const post = allPosts.find((p) => p.id === postId);
+      if (!post || !Array.isArray(post.comments)) return;
+      const target = post.comments[commentIndex];
+      if (!target) return;
+      if (target.authorId !== currentUser.uid && post.authorId !== currentUser.uid && !isUserAdmin()) return;
+
+      const updated = post.comments.filter((_, idx) => idx !== commentIndex);
+      await updateDoc(doc(db, "posts", postId), { comments: updated });
+    };
+
+    window.togglePostReaction = async function (postId, field) {
+      if (!currentUser) return;
+      const post = allPosts.find((p) => p.id === postId);
+      if (!post) return;
+      const arr = Array.isArray(post[field]) ? post[field] : [];
+      const exists = arr.includes(currentUser.uid);
+
+      await updateDoc(doc(db, "posts", postId), {
+        [field]: exists ? arrayRemove(currentUser.uid) : arrayUnion(currentUser.uid)
+      });
+    };
+
+    window.deleteOwnPost = async function (postId, authorId) {
+      if (!currentUser || (currentUser.uid !== authorId && !isUserAdmin())) {
+        alert("Můžeš mazat pouze své vlastní příspěvky.");
+        return;
+      }
+      if (!confirm("Opravdu chceš tento příspěvek trvale smazat?")) return;
+      await deleteDoc(doc(db, "posts", postId));
+    };
+
+    // =====================================================================
+    // HLEDÁNÍ SPOTTERŮ, ROZKLIKNUTÍ PROFILU & PŘIDAT DO PŘÁTEL
+    // =====================================================================
+    window.openPeopleSearchModal = async function () {
+      document.getElementById("modal-people-search").classList.remove("hidden");
+      if (allUsersCache.length === 0) {
+        const snap = await getDocs(collection(db, "users"));
+        allUsersCache = snap.docs.map((d) => ({ docId: d.id, ...d.data(), uid: d.data().uid || d.id }));
+      }
+      window.renderPeopleDirectory();
+    };
+
+    window.setPeopleFilterTab = function (tab) {
+      peopleFilterTab = tab;
+      ["all", "friends", "requests"].forEach((t) => {
+        let inactiveColor = "text-slate-300";
+        if (t === "friends") inactiveColor = "text-emerald-300";
+        if (t === "requests") inactiveColor = "text-amber-300";
+        document.getElementById(`ppl-tab-${t}`).className =
+          t === tab
+            ? "px-3 py-1 rounded-lg text-xs font-bold bg-[#38bdf8] text-[#060a12] flex items-center gap-1"
+            : `px-3 py-1 rounded-lg text-xs font-semibold bg-[#0d1526] ${inactiveColor} border border-slate-800 flex items-center gap-1`;
+      });
+      window.renderPeopleDirectory();
+    };
+
+    window.openUserProfile = async function (uid) {
+      if (!uid) return;
+      if (currentUser && uid === currentUser.uid) {
+        window.switchMainTab("profile");
+        window.switchProfileSubtab("own");
+        return;
+      }
+
+      let u = allUsersCache.find((item) => item.uid === uid);
+      if (!u) {
+        const snap = await getDoc(doc(db, "users", uid));
+        if (snap.exists()) {
+          u = { docId: snap.id, ...snap.data(), uid: snap.data().uid || snap.id };
+        }
+      }
+      if (!u) return;
+
+      viewedUser = u;
+      document.getElementById("modal-people-search").classList.add("hidden");
+      document.getElementById("modal-user-profile").classList.remove("hidden");
+
+      document.getElementById("up-header-title").textContent = u.username || "Profil spottera";
+      document.getElementById("up-username").textContent = u.username || "Spotter";
+      document.getElementById("up-airport-badge").textContent = (u.homeAirport || "AVI").toUpperCase();
+      document.getElementById("up-bio").textContent = u.bio || "Avgeek & Plane Spotter";
+      document.getElementById("up-admin-badge").classList.toggle("hidden", !u.isAdmin);
+      document.getElementById("up-private-badge").classList.toggle("hidden", !u.isPrivate);
+
+      const areFriends = isFriendWith(u.uid);
+      const sentReqs = getSentFriendRequests();
+      const incomingReqs = getIncomingFriendRequests();
+      const isPendingSent = sentReqs.includes(u.uid);
+      const isPendingIncoming = incomingReqs.includes(u.uid);
+
+      document.getElementById("up-friend-status-pill").classList.toggle("hidden", !areFriends);
+
+      const uFriends = Array.isArray(u.friends) ? u.friends : [];
+      const userPosts = allPosts.filter((p) => p.authorId === u.uid);
+      const userSpotsCount = allSpots.filter((s) => s.authorId === u.uid && (s.visibility === "public" || areFriends || isUserAdmin())).length;
+
+      document.getElementById("up-stat-posts").textContent = userPosts.length;
+      document.getElementById("up-stat-friends").textContent = uFriends.length;
+      document.getElementById("up-stat-spots").textContent = userSpotsCount;
+
+      const avatarImg = document.getElementById("up-avatar-img");
+      const avatarFallback = document.getElementById("up-avatar-fallback");
+      if (u.photoURL) {
+        avatarImg.src = u.photoURL;
+        avatarImg.classList.remove("hidden");
+        avatarFallback.classList.add("hidden");
+      } else {
+        avatarImg.classList.add("hidden");
+        avatarFallback.classList.remove("hidden");
+        avatarFallback.textContent = (u.username || "A")[0].toUpperCase();
+      }
+
+      const actionsEl = document.getElementById("up-friendship-actions");
+      if (areFriends) {
+        actionsEl.innerHTML = `
+          <button onclick='AVI_AUDIO.click(); window.closeUserProfileModal(); window.openCommsDirect(${JSON.stringify({ uid: u.uid, username: u.username || "Spotter", homeAirport: u.homeAirport || "" })})'
+            class="flex-1 py-2.5 rounded-xl font-bold text-xs bg-[#38bdf8] text-[#060a12] hover:bg-sky-300 transition flex items-center justify-center gap-1.5">
+            <span>💬</span>
+            <span>Napsat / Zavolat</span>
+          </button>
+          <button onclick="AVI_AUDIO.click(); window.removeFriend('${u.uid}')"
+            class="px-3.5 py-2.5 rounded-xl font-bold text-xs bg-slate-800 text-slate-300 border border-slate-700 hover:text-red-300 transition">
+            ✓ Přátelé
+          </button>
+        `;
+      } else if (isPendingIncoming) {
+        actionsEl.innerHTML = `
+          <button onclick="AVI_AUDIO.click(); window.acceptFriendRequest('${u.uid}')"
+            class="flex-1 py-2.5 rounded-xl font-bold text-xs bg-emerald-500 text-[#060a12] hover:bg-emerald-400 transition">
+            ✓ Přijmout žádost o přátelství
+          </button>
+          <button onclick="AVI_AUDIO.click(); window.declineFriendRequest('${u.uid}')"
+            class="px-3.5 py-2.5 rounded-xl font-bold text-xs bg-red-500/20 text-red-300 border border-red-500/40 transition">
+            Odmítnout
+          </button>
+        `;
+      } else if (isPendingSent) {
+        actionsEl.innerHTML = `
+          <button onclick="AVI_AUDIO.click(); window.cancelFriendRequest('${u.uid}')"
+            class="w-full py-2.5 rounded-xl font-bold text-xs bg-amber-500/15 border border-amber-500/40 text-amber-300 hover:bg-amber-500/25 transition">
+            ⏳ Žádost odeslána (Klepni pro zrušení)
+          </button>
+        `;
+      } else {
+        actionsEl.innerHTML = `
+          <button onclick="AVI_AUDIO.click(); window.sendFriendRequest('${u.uid}')"
+            class="w-full py-2.5 rounded-xl font-bold text-xs bg-[#38bdf8] text-[#060a12] hover:bg-sky-300 transition">
+            + Přidat do přátel (odemyká chat a přátelské body na mapě)
+          </button>
+        `;
+      }
+
+      const postsGrid = document.getElementById("up-posts-grid");
+      const canSeeContent = !u.isPrivate || isUserAdmin() || areFriends || u.uid === currentUser?.uid;
+
+      if (!canSeeContent) {
+        postsGrid.innerHTML = `<div class="col-span-3 text-center text-xs text-slate-500 py-10">Tento účet je soukromý 🔒. Pro zobrazení úlovků si jej musíš přidat do přátel.</div>`;
+        return;
+      }
+
+      if (userPosts.length === 0) {
+        postsGrid.innerHTML = `<div class="col-span-3 text-center text-xs text-slate-500 py-10">Uživatel zatím nemá nahrané žádné úlovky.</div>`;
+        return;
+      }
+
+      postsGrid.innerHTML = userPosts
+        .map(
+          (p) => `
+          <div class="relative aspect-square rounded-xl overflow-hidden bg-[#0d1526] border border-slate-800">
+            <img src="${p.imageUrl}" class="w-full h-full object-cover" />
+            ${p.registration ? `<span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-mono text-sky-300">${escapeHtml(p.registration)}</span>` : ""}
+          </div>
+        `
+        )
+        .join("");
+    };
+
+    window.closeUserProfileModal = function () {
+      document.getElementById("modal-user-profile").classList.add("hidden");
+      viewedUser = null;
+    };
+
+    window.renderPeopleDirectory = function () {
+      const listEl = document.getElementById("people-directory-list");
+      const q = (document.getElementById("people-search-input").value || "").trim().toLowerCase();
+      const friends = getMyFriends();
+      const incomingReqs = getIncomingFriendRequests();
+      const sentReqs = getSentFriendRequests();
+
+      let list = allUsersCache.filter((u) => u.uid && u.uid !== currentUser?.uid);
+
+      if (peopleFilterTab === "friends") {
+        list = list.filter((u) => friends.includes(u.uid));
+      } else if (peopleFilterTab === "requests") {
+        list = list.filter((u) => incomingReqs.includes(u.uid) || sentReqs.includes(u.uid));
+      }
+
+      if (q) {
+        list = list.filter(
+          (u) =>
+            (u.username || "").toLowerCase().includes(q) ||
+            (u.homeAirport || "").toLowerCase().includes(q) ||
+            (u.bio || "").toLowerCase().includes(q)
+        );
+      }
+
+      if (list.length === 0) {
+        let emptyMsg = "Žádní spotteři nenalezeni.";
+        if (peopleFilterTab === "friends") emptyMsg = "Zatím nemáš žádné přátele. Rozklikni libovolného spottera a pošli mu žádost o přátelství!";
+        if (peopleFilterTab === "requests") emptyMsg = "Nemáš žádné aktivní žádosti o přátelství.";
+        listEl.innerHTML = `<div class="p-8 text-center text-xs text-slate-500">${emptyMsg}</div>`;
+        return;
+      }
+
+      listEl.innerHTML = list
+        .map((u) => {
+          const areFriends = friends.includes(u.uid);
+          const isIncoming = incomingReqs.includes(u.uid);
+          const isSent = sentReqs.includes(u.uid);
+          const uFriendsCount = Array.isArray(u.friends) ? u.friends.length : 0;
+
+          let actionHtml = "";
+          if (areFriends) {
+            actionHtml = `
+              <button onclick='AVI_AUDIO.click(); document.getElementById("modal-people-search").classList.add("hidden"); window.openCommsDirect(${JSON.stringify({ uid: u.uid, username: u.username || "Spotter", homeAirport: u.homeAirport || "" })})'
+                class="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-1">
+                <span>💬</span>
+                <span>Chat</span>
+              </button>
+            `;
+          } else if (isIncoming) {
+            actionHtml = `
+              <div class="flex items-center gap-1">
+                <button onclick="AVI_AUDIO.click(); window.acceptFriendRequest('${u.uid}')"
+                  class="px-2.5 py-1.5 rounded-xl bg-emerald-500 text-[#060a12] text-xs font-bold">
+                  Přijmout
+                </button>
+                <button onclick="AVI_AUDIO.click(); window.declineFriendRequest('${u.uid}')"
+                  class="px-2 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs">
+                  ✕
+                </button>
+              </div>
+            `;
+          } else if (isSent) {
+            actionHtml = `
+              <button onclick="AVI_AUDIO.click(); window.cancelFriendRequest('${u.uid}')"
+                class="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-bold">
+                ⏳ Odesláno
+              </button>
+            `;
+          } else {
+            actionHtml = `
+              <button onclick="AVI_AUDIO.click(); window.sendFriendRequest('${u.uid}')"
+                class="px-3 py-1.5 rounded-xl bg-[#38bdf8] text-[#060a12] text-xs font-bold">
+                + Přidat
+              </button>
+            `;
+          }
+
+          return `
+            <div class="p-3 flex items-center justify-between gap-2 hover:bg-[#0d1526] rounded-xl transition">
+              <div class="flex items-center gap-3 min-w-0 cursor-pointer flex-1" onclick="AVI_AUDIO.click(); window.openUserProfile('${u.uid}')">
+                <div class="w-10 h-10 rounded-full bg-[#0d1526] border border-slate-700 overflow-hidden flex items-center justify-center text-sky-400 font-bold text-sm shrink-0">
+                  ${u.photoURL ? `<img src="${u.photoURL}" class="w-full h-full object-cover" />` : (u.username || "S")[0].toUpperCase()}
+                </div>
+                <div class="min-w-0">
+                  <div class="text-sm font-bold text-white flex items-center gap-1.5">
+                    <span class="truncate hover:underline">${escapeHtml(u.username || "Spotter")}</span>
+                    <span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-[10px]">${escapeHtml(u.homeAirport || "AVI")}</span>
+                    ${u.isPrivate ? '<span class="text-xs">🔒</span>' : ''}
+                  </div>
+                  <div class="text-[11px] text-slate-400 truncate">${uFriendsCount} přátel ${u.bio ? "• " + escapeHtml(u.bio) : ""}</div>
+                </div>
+              </div>
+
+              <div class="shrink-0">
+                ${actionHtml}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    };
+
+    // =====================================================================
+    // PHOTO STUDIO & KOMPRESE OBRÁZKŮ
+    // =====================================================================
+    window.openPhotoStudioFromFile = function (event, mode) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      event.target.value = "";
+
+      studioMode = mode;
+      studioFilter = "none";
+      studioLayers = [];
+      activeLayerIndex = -1;
+
+      document.getElementById("studio-brightness").value = 100;
+      document.getElementById("studio-contrast").value = 100;
+      document.getElementById("studio-layer-controls").classList.add("hidden");
+
+      const isPost = mode === "post";
+      document.getElementById("studio-mode-title").textContent = isPost ? "Nový úlovek — Studio" : "Nový Day Spot — Studio";
+      document.getElementById("studio-post-fields").classList.toggle("hidden", !isPost);
+      document.getElementById("studio-dayspot-fields").classList.toggle("hidden", isPost);
+
+      const defaultAirport = (currentUserProfile?.homeAirport || "LKPR").toUpperCase();
+      document.getElementById("post-airport-input").value = defaultAirport;
+      document.getElementById("dayspot-airport-input").value = defaultAirport;
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          studioBaseImage = img;
+          document.getElementById("modal-photo-studio").classList.remove("hidden");
+          window.renderStudioCanvas();
+        };
+        img.onerror = () => alert("Obrázek se nepodařilo načíst. Zkus jiný formát (JPG/PNG).");
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    window.closePhotoStudio = function () {
+      document.getElementById("modal-photo-studio").classList.add("hidden");
+      studioBaseImage = null;
+    };
+
+    window.setStudioFilter = function (filter) {
+      studioFilter = filter;
+      window.renderStudioCanvas();
+    };
+
+    window.addStudioTextLayer = function () {
+      const input = document.getElementById("studio-text-input");
+      const text = input.value.trim();
+      if (!text) return;
+
+      const canvas = document.getElementById("studio-canvas");
+      studioLayers.push({
+        text,
+        x: canvas.width / 2,
+        y: canvas.height / 2,
+        color: "#ffffff",
+        bg: "pill",
+        font: "sans-serif",
+        size: Math.max(24, Math.round(canvas.width * 0.045))
+      });
+      input.value = "";
+      activeLayerIndex = studioLayers.length - 1;
+      syncLayerControls();
+      window.renderStudioCanvas();
+    };
+
+    function syncLayerControls() {
+      const panel = document.getElementById("studio-layer-controls");
+      if (activeLayerIndex < 0 || !studioLayers[activeLayerIndex]) {
+        panel.classList.add("hidden");
+        return;
+      }
+      const l = studioLayers[activeLayerIndex];
+      panel.classList.remove("hidden");
+      document.getElementById("studio-text-color").value = l.color;
+      document.getElementById("studio-text-bg").value = l.bg;
+      document.getElementById("studio-text-font").value = l.font;
+      document.getElementById("studio-text-size").value = l.size;
+    }
+
+    window.updateActiveLayerStyle = function () {
+      if (activeLayerIndex < 0 || !studioLayers[activeLayerIndex]) return;
+      const l = studioLayers[activeLayerIndex];
+      l.color = document.getElementById("studio-text-color").value;
+      l.bg = document.getElementById("studio-text-bg").value;
+      l.font = document.getElementById("studio-text-font").value;
+      l.size = parseInt(document.getElementById("studio-text-size").value, 10) || 32;
+      window.renderStudioCanvas();
+    };
+
+    window.deleteActiveLayer = function () {
+      if (activeLayerIndex < 0) return;
+      studioLayers.splice(activeLayerIndex, 1);
+      activeLayerIndex = studioLayers.length - 1;
+      syncLayerControls();
+      window.renderStudioCanvas();
+    };
+
+    window.renderStudioCanvas = function () {
+      if (!studioBaseImage) return;
+      const canvas = document.getElementById("studio-canvas");
+      const ctx = canvas.getContext("2d");
+
+      const maxDim = 900;
+      const scale = Math.min(1, maxDim / Math.max(studioBaseImage.width, studioBaseImage.height));
+      canvas.width = Math.max(1, Math.round(studioBaseImage.width * scale));
+      canvas.height = Math.max(1, Math.round(studioBaseImage.height * scale));
+
+      const brightness = document.getElementById("studio-brightness").value;
+      const contrast = document.getElementById("studio-contrast").value;
+
+      let filterStr = `brightness(${brightness}%) contrast(${contrast}%)`;
+      if (studioFilter === "golden") filterStr += " sepia(28%) saturate(135%)";
+      if (studioFilter === "cockpit") filterStr += " hue-rotate(185deg) saturate(125%)";
+      if (studioFilter === "contrast") filterStr += " contrast(130%) saturate(110%)";
+      if (studioFilter === "koda") filterStr += " sepia(18%) contrast(118%) saturate(140%)";
+
+      ctx.save();
+      if ("filter" in ctx) ctx.filter = filterStr;
+      ctx.drawImage(studioBaseImage, 0, 0, canvas.width, canvas.height);
+      ctx.restore();
+
+      studioLayers.forEach((l, idx) => {
+        ctx.save();
+        ctx.font = `700 ${l.size}px ${l.font}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const metrics = ctx.measureText(l.text);
+        const padX = l.size * 0.55;
+        const padY = l.size * 0.35;
+        const boxW = metrics.width + padX * 2;
+        const boxH = l.size + padY * 2;
+
+        if (l.bg === "pill") {
+          ctx.fillStyle = "rgba(6, 10, 18, 0.78)";
+          ctx.fillRect(l.x - boxW / 2, l.y - boxH / 2, boxW, boxH);
+        } else if (l.bg === "neon") {
+          ctx.fillStyle = "rgba(56, 189, 248, 0.25)";
+          ctx.strokeStyle = "#38bdf8";
+          ctx.lineWidth = 3;
+          ctx.fillRect(l.x - boxW / 2, l.y - boxH / 2, boxW, boxH);
+          ctx.strokeRect(l.x - boxW / 2, l.y - boxH / 2, boxW, boxH);
+        }
+
+        ctx.fillStyle = l.color;
+        ctx.fillText(l.text, l.x, l.y);
+
+        if (idx === activeLayerIndex) {
+          ctx.strokeStyle = "rgba(56,189,248,0.85)";
+          ctx.setLineDash([6, 4]);
+          ctx.lineWidth = 2;
+          ctx.strokeRect(l.x - boxW / 2 - 4, l.y - boxH / 2 - 4, boxW + 8, boxH + 8);
+        }
+        ctx.restore();
+      });
+
+      if (document.getElementById("studio-stamp-toggle").checked) {
+        const airport = (
+          studioMode === "post"
+            ? document.getElementById("post-airport-input").value
+            : document.getElementById("dayspot-airport-input").value
+        )
+          .trim()
+          .toUpperCase() || currentUserProfile?.homeAirport || "AVI";
+
+        const stampSize = Math.max(16, Math.round(canvas.width * 0.024));
+        ctx.save();
+        ctx.font = `700 ${stampSize}px monospace`;
+        ctx.fillStyle = "rgba(248, 250, 252, 0.85)";
+        ctx.shadowColor = "rgba(0,0,0,0.8)";
+        ctx.shadowBlur = 6;
+        ctx.fillText(`AVI // ${airport}`, 24, canvas.height - 24);
+        ctx.restore();
+      }
+    };
+
+    const studioCanvasEl = document.getElementById("studio-canvas");
+    function getCanvasPointerPos(e) {
+      const rect = studioCanvasEl.getBoundingClientRect();
+      const scaleX = studioCanvasEl.width / rect.width;
+      const scaleY = studioCanvasEl.height / rect.height;
+      return {
+        x: (e.clientX - rect.left) * scaleX,
+        y: (e.clientY - rect.top) * scaleY
+      };
+    }
+
+    studioCanvasEl.addEventListener("pointerdown", (e) => {
+      if (studioLayers.length === 0) return;
+      const pos = getCanvasPointerPos(e);
+      for (let i = studioLayers.length - 1; i >= 0; i--) {
+        const l = studioLayers[i];
+        if (Math.abs(pos.x - l.x) < 160 && Math.abs(pos.y - l.y) < 60) {
+          draggingLayerIndex = i;
+          activeLayerIndex = i;
+          dragOffset = { x: pos.x - l.x, y: pos.y - l.y };
+          syncLayerControls();
+          window.renderStudioCanvas();
+          break;
+        }
+      }
+    });
+
+    studioCanvasEl.addEventListener("pointermove", (e) => {
+      if (draggingLayerIndex < 0) return;
+      const pos = getCanvasPointerPos(e);
+      studioLayers[draggingLayerIndex].x = pos.x - dragOffset.x;
+      studioLayers[draggingLayerIndex].y = pos.y - dragOffset.y;
+      window.renderStudioCanvas();
+    });
+
+    window.addEventListener("pointerup", () => { draggingLayerIndex = -1; });
+
+    function compressSourceToSafeBase64(source, maxDim = 820, initialQuality = 0.68) {
+      let dim = maxDim;
+      let quality = initialQuality;
+      let dataUrl = "";
+
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const srcW = source.width || source.naturalWidth || 800;
+        const srcH = source.height || source.naturalHeight || 600;
+        const scale = Math.min(1, dim / Math.max(srcW, srcH));
+        const temp = document.createElement("canvas");
+        temp.width = Math.max(1, Math.round(srcW * scale));
+        temp.height = Math.max(1, Math.round(srcH * scale));
+        temp.getContext("2d").drawImage(source, 0, 0, temp.width, temp.height);
+        dataUrl = temp.toDataURL("image/jpeg", quality);
+
+        if (dataUrl.length < 320000) break;
+        dim = Math.round(dim * 0.75);
+        quality = Math.max(0.4, quality - 0.1);
+      }
+      return dataUrl;
+    }
+
+    window.publishStudioCreation = async function () {
+      if (!currentUser || !studioBaseImage) return;
+      const btn = document.getElementById("studio-publish-btn");
+      btn.disabled = true;
+      btn.textContent = "Ukládám...";
+
+      try {
+        const prevActive = activeLayerIndex;
+        activeLayerIndex = -1;
+        window.renderStudioCanvas();
+        const imageBase64 = compressSourceToSafeBase64(studioCanvasEl, 820, 0.68);
+        activeLayerIndex = prevActive;
+
+        if (studioMode === "post") {
+          await addDoc(collection(db, "posts"), {
+            authorId: currentUser.uid,
+            authorName: currentUserProfile?.username || "Spotter",
+            authorAvatar: currentUserProfile?.photoURL || "",
+            imageUrl: imageBase64,
+            registration: document.getElementById("post-reg-input").value.trim().toUpperCase(),
+            aircraftType: document.getElementById("post-aircraft-input").value.trim(),
+            airline: document.getElementById("post-airline-input").value.trim(),
+            airportCode: document.getElementById("post-airport-input").value.trim().toUpperCase(),
+            exif: document.getElementById("post-exif-input").value.trim(),
+            caption: document.getElementById("post-caption-input").value.trim(),
+            takeoffLikes: [],
+            rareLikes: [],
+            comments: [],
+            createdAt: serverTimestamp()
+          });
+          document.getElementById("post-reg-input").value = "";
+          document.getElementById("post-aircraft-input").value = "";
+          document.getElementById("post-airline-input").value = "";
+          document.getElementById("post-exif-input").value = "";
+          document.getElementById("post-caption-input").value = "";
+        } else {
+          await addDoc(collection(db, "dayspots"), {
+            authorId: currentUser.uid,
+            authorName: currentUserProfile?.username || "Spotter",
+            airportCode: document.getElementById("dayspot-airport-input").value.trim().toUpperCase(),
+            caption: document.getElementById("dayspot-caption-input").value.trim(),
+            imageUrl: imageBase64,
+            expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+            createdAt: serverTimestamp()
+          });
+          document.getElementById("dayspot-caption-input").value = "";
+        }
+
+        AVI_AUDIO.snapshot();
+        window.closePhotoStudio();
+        window.goToForYou();
+      } catch (err) {
+        alert("Chyba při publikování fotky: " + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Publikovat";
+      }
+    };
+
+    // =====================================================================
+    // SATELITNÍ MAPA & WAYPOINTY
+    // =====================================================================
+    function initSatelliteMap() {
+      if (leafletMap) return;
+      leafletMap = L.map("spotter-map", { zoomControl: false }).setView([50.1008, 14.26], 13);
+
+      L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        { maxZoom: 19 }
+      ).addTo(leafletMap);
+
+      spotMarkersLayer = L.layerGroup().addTo(leafletMap);
+      renderMapMarkers();
+
+      leafletMap.on("click", (e) => {
+        pendingSpotCoords = { lat: Number(e.latlng.lat.toFixed(5)), lng: Number(e.latlng.lng.toFixed(5)) };
+        if (tempClickMarker) leafletMap.removeLayer(tempClickMarker);
+
+        tempClickMarker = L.circleMarker([pendingSpotCoords.lat, pendingSpotCoords.lng], {
+          radius: 9,
+          color: "#38bdf8",
+          fillColor: "#38bdf8",
+          fillOpacity: 0.5
+        }).addTo(leafletMap);
+
+        document.getElementById("new-spot-coords-label").textContent = `${pendingSpotCoords.lat}, ${pendingSpotCoords.lng}`;
+        document.getElementById("spot-airport-input").value = (currentUserProfile?.homeAirport || "LKPR").toUpperCase();
+        document.getElementById("modal-add-spot").classList.remove("hidden");
+      });
+    }
+
+    window.flyToCoords = function (lat, lng, zoom = 14) {
+      if (!leafletMap) initSatelliteMap();
+      leafletMap.flyTo([lat, lng], zoom, { duration: 1.2 });
+    };
+
+    window.searchAirportOnMap = async function (e) {
+      e.preventDefault();
+      const q = document.getElementById("map-search-input").value.trim();
+      if (!q) return;
+      try {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q + " airport")}`
+        );
+        const data = await res.json();
+        if (data && data[0]) {
+          window.flyToCoords(parseFloat(data[0].lat), parseFloat(data[0].lon), 14);
+        } else {
+          alert("Letiště nenalezeno, zkus zadat ICAO kód nebo název města.");
+        }
+      } catch {
+        alert("Vyhledávání letiště je dočasně nedostupné.");
+      }
+    };
+
+    function canUserSeeSpot(spot) {
+      if (!currentUser) return !spot.visibility || spot.visibility === "public";
+      if (spot.authorId === currentUser.uid || isUserAdmin()) return true;
+
+      const vis = spot.visibility || (spot.isPrivate ? "private" : "public");
+      if (vis === "public") return true;
+      if (vis === "private") return false;
+      if (vis === "friends") {
+        return isFriendWith(spot.authorId);
+      }
+
+      return false;
+    }
+
+    function renderMapMarkers() {
+      if (!spotMarkersLayer) return;
+      spotMarkersLayer.clearLayers();
+
+      const visibleSpots = allSpots.filter((spot) => canUserSeeSpot(spot));
+
+      visibleSpots.forEach((spot) => {
+        const vis = spot.visibility || (spot.isPrivate ? "private" : "public");
+        let color = "#38bdf8";
+        if (vis === "friends") color = "#10b981";
+        if (vis === "private") color = "#f59e0b";
+
+        const icon = L.divIcon({
+          className: "custom-avi-pin",
+          html: `<div style="color:${color}" class="relative w-5 h-5 rounded-full bg-[#060a12] border-2 border-current flex items-center justify-center spot-pulse shadow-lg">
+                  <div class="w-2 h-2 rounded-full bg-current"></div>
+                </div>`,
+          iconSize: [20, 20],
+          iconAnchor: [10, 10]
+        });
+
+        const marker = L.marker([spot.lat, spot.lng], { icon });
+        marker.on("click", (ev) => {
+          L.DomEvent.stopPropagation(ev);
+          openSpotDetailModal(spot);
+        });
+        marker.addTo(spotMarkersLayer);
+      });
+    }
+
+    window.handleSaveNewSpot = async function (e) {
+      e.preventDefault();
+      if (!currentUser || !pendingSpotCoords) return;
+
+      const visibility = document.querySelector('input[name="spot-visibility"]:checked').value;
+      const isPrivate = visibility === "private";
+
+      await addDoc(collection(db, "spots"), {
+        authorId: currentUser.uid,
+        authorName: currentUserProfile?.username || "Spotter",
+        title: document.getElementById("spot-title-input").value.trim(),
+        airportCode: document.getElementById("spot-airport-input").value.trim().toUpperCase(),
+        lens: document.getElementById("spot-lens-input").value.trim(),
+        conditions: document.getElementById("spot-conditions-input").value.trim(),
+        lat: pendingSpotCoords.lat,
+        lng: pendingSpotCoords.lng,
+        visibility,
+        isPrivate,
+        photos: [],
+        createdAt: serverTimestamp()
+      });
+
+      if (tempClickMarker) leafletMap.removeLayer(tempClickMarker);
+      document.getElementById("modal-add-spot").classList.add("hidden");
+      e.target.reset();
+      AVI_AUDIO.success();
+    };
+
+    function openSpotDetailModal(spot) {
+      selectedSpotDetail = spot;
+      const vis = spot.visibility || (spot.isPrivate ? "private" : "public");
+      const badge = document.getElementById("sd-badge");
+
+      if (vis === "public") {
+        badge.textContent = "🌐 Veřejný spot";
+        badge.className = "px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-sky-500/20 text-sky-300";
+      } else if (vis === "friends") {
+        badge.textContent = "👥 Spot pro přátele";
+        badge.className = "px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-300";
+      } else {
+        badge.textContent = "🔒 Soukromý spot";
+        badge.className = "px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300";
+      }
+
+      document.getElementById("sd-title").textContent = spot.title || "Spotter místo";
+      document.getElementById("sd-author").textContent = spot.authorName || "Spotter";
+      document.getElementById("sd-author").className = "text-sky-300 font-semibold cursor-pointer hover:underline";
+      document.getElementById("sd-author").onclick = () => {
+        document.getElementById("modal-spot-detail").classList.add("hidden");
+        window.openUserProfile(spot.authorId);
+      };
+
+      document.getElementById("sd-airport").textContent = spot.airportCode || "";
+      document.getElementById("sd-lens").textContent = spot.lens || "Libovolné ohnisko";
+      document.getElementById("sd-conditions").textContent = spot.conditions || "Neuvedeno";
+      document.getElementById("sd-coords").textContent = `${spot.lat}, ${spot.lng}`;
+
+      renderSpotPhotos(spot);
+
+      const isOwner = currentUser && (spot.authorId === currentUser.uid || isUserAdmin());
+      document.getElementById("sd-delete-btn").classList.toggle("hidden", !isOwner);
+
+      document.getElementById("modal-spot-detail").classList.remove("hidden");
+    }
+
+    function renderSpotPhotos(spot) {
+      const grid = document.getElementById("sd-photos-grid");
+      const photos = Array.isArray(spot.photos) ? spot.photos : [];
+
+      if (photos.length === 0) {
+        grid.innerHTML = `<div class="col-span-3 text-center text-xs text-slate-500 py-3">Zatím žádné fotky místa. Přidej první!</div>`;
+        return;
+      }
+
+      grid.innerHTML = photos
+        .map(
+          (url) => `
+          <div class="relative aspect-square rounded-xl overflow-hidden bg-[#060a12] border border-slate-800">
+            <img src="${url}" class="w-full h-full object-cover cursor-zoom-in" onclick="window.previewChatImage('${url}')" />
+          </div>
+        `
+        )
+        .join("");
+    }
+
+    window.handleUploadSpotPhoto = function (event) {
+      const file = event.target.files?.[0];
+      if (!file || !selectedSpotDetail || !currentUser) return;
+      event.target.value = "";
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = async () => {
+          try {
+            const photoBase64 = compressSourceToSafeBase64(img, 760, 0.65);
+            const spotRef = doc(db, "spots", selectedSpotDetail.id);
+
+            await updateDoc(spotRef, {
+              photos: arrayUnion(photoBase64)
+            });
+
+            selectedSpotDetail.photos = [...(selectedSpotDetail.photos || []), photoBase64];
+            renderSpotPhotos(selectedSpotDetail);
+            AVI_AUDIO.snapshot();
+          } catch (err) {
+            alert("Nepodařilo se nahrát fotku místa: " + err.message);
+          }
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    window.deleteSelectedSpot = async function () {
+      if (!currentUser || !selectedSpotDetail || (selectedSpotDetail.authorId !== currentUser.uid && !isUserAdmin())) return;
+      if (!confirm(`Smazat spot "${selectedSpotDetail.title}"?`)) return;
+      await deleteDoc(doc(db, "spots", selectedSpotDetail.id));
+      document.getElementById("modal-spot-detail").classList.add("hidden");
+    };
+
+    // =====================================================================
+    // PROFIL, VÝBĚRY & ZÁLOŽKA ULOŽENÉ
+    // =====================================================================
+    window.switchProfileSubtab = function (sub) {
+      profileSubtab = sub;
+      document.getElementById("prof-subtab-own").className =
+        sub === "own"
+          ? "py-1.5 rounded-lg text-xs font-bold bg-[#38bdf8] text-[#060a12] transition"
+          : "py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition";
+      document.getElementById("prof-subtab-saved").className =
+        sub === "saved"
+          ? "py-1.5 rounded-lg text-xs font-bold bg-amber-400 text-[#060a12] transition flex items-center justify-center gap-1"
+          : "py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition flex items-center justify-center gap-1";
+      renderProfilePostsGrid();
+    };
+
+    window.handleAvatarUpload = function (event) {
+      const file = event.target.files?.[0];
+      if (!file || !currentUser) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = async () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 320;
+          canvas.height = 320;
+          const ctx = canvas.getContext("2d");
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = (img.height - minSide) / 2;
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, 320, 320);
+
+          const avatarBase64 = canvas.toDataURL("image/jpeg", 0.78);
+          await updateDoc(doc(db, "users", currentUser.uid), { photoURL: avatarBase64 });
+          AVI_AUDIO.success();
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    function renderProfilePostsGrid() {
+      if (!currentUser) return;
+      const myPosts = allPosts.filter((p) => p.authorId === currentUser.uid);
+      document.getElementById("stat-posts-count").textContent = myPosts.length;
+
+      const savedIds = Array.isArray(currentUserProfile?.savedPosts) ? currentUserProfile.savedPosts : [];
+      const savedPosts = allPosts.filter(
+        (p) => savedIds.includes(p.id) || (Array.isArray(p.rareLikes) && p.rareLikes.includes(currentUser.uid))
+      );
+
+      const itemsToShow = profileSubtab === "own" ? myPosts : savedPosts;
+      const grid = document.getElementById("profile-posts-grid");
+
+      if (itemsToShow.length === 0) {
+        grid.innerHTML = `<div class="col-span-3 text-center text-xs text-slate-500 py-8">${
+          profileSubtab === "own"
+            ? "Zatím nemáš nahrané žádné vlastní úlovky."
+            : "Zatím nemáš žádné uložené příspěvky (klikni na 💎 u libovolné fotky)."
+        }</div>`;
+        return;
+      }
+
+      grid.innerHTML = itemsToShow
+        .map(
+          (p) => `
+          <div class="relative aspect-square rounded-xl overflow-hidden bg-[#0d1526] border border-slate-800 group">
+            <img src="${p.imageUrl}" class="w-full h-full object-cover" />
+            ${
+              profileSubtab === "own"
+                ? `<button onclick="AVI_AUDIO.click(); window.deleteOwnPost('${p.id}', '${p.authorId}')"
+                    class="absolute top-1.5 right-1.5 w-7 h-7 rounded-lg bg-black/75 text-red-400 text-xs flex items-center justify-center opacity-90 hover:bg-red-500 hover:text-white transition">
+                    🗑️
+                  </button>`
+                : `<button onclick="AVI_AUDIO.click(); window.toggleSavePost('${p.id}')" title="Odebrat z uložených"
+                    class="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-lg bg-black/80 text-amber-300 text-[10px] font-bold">
+                    💎
+                  </button>`
+            }
+            ${p.registration ? `<span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-mono text-sky-300">${escapeHtml(p.registration)}</span>` : ""}
+          </div>
+        `
+        )
+        .join("");
+    }
+
+    function renderProfileHighlights(highlights = []) {
+      const container = document.getElementById("profile-highlights-list");
+      if (!container) return;
+
+      const newBtn = `
+        <button onclick="AVI_AUDIO.click(); window.openCreateHighlightModal()" class="flex flex-col items-center gap-1.5 shrink-0">
+          <div class="w-16 h-16 rounded-full bg-[#0d1526] border-2 border-dashed border-sky-500/60 flex items-center justify-center text-sky-400 text-2xl hover:border-sky-400">
+            +
+          </div>
+          <span class="text-[11px] text-slate-300 font-medium">Nový</span>
+        </button>
+      `;
+
+      const itemsHtml = highlights
+        .map((hl, idx) => {
+          const cover = hl.items && hl.items[0] && hl.items[0].imageUrl ? hl.items[0].imageUrl : "";
+          return `
+            <button onclick="AVI_AUDIO.click(); window.openHighlightViewer(${idx})" class="flex flex-col items-center gap-1.5 shrink-0 group">
+              <div class="w-16 h-16 rounded-full p-0.5 bg-gradient-to-tr from-sky-500 to-cyan-300 group-hover:scale-105 transition">
+                <div class="w-full h-full rounded-full bg-[#060a12] overflow-hidden flex items-center justify-center">
+                  ${cover ? `<img src="${cover}" class="w-full h-full object-cover" />` : `<span class="text-sky-400 font-bold">★</span>`}
+                </div>
+              </div>
+              <span class="text-[11px] text-slate-200 max-w-[68px] truncate">${escapeHtml(hl.title || "Výběr")}</span>
+            </button>
+          `;
+        })
+        .join("");
+
+      container.innerHTML = newBtn + itemsHtml;
+    }
+
+    window.openHighlightViewer = function (index) {
+      const hl = userHighlights[index];
+      if (!hl || !hl.items || hl.items.length === 0) return;
+      activeHighlight = hl;
+      activeSlideIndex = 0;
+      document.getElementById("modal-highlight-viewer").classList.remove("hidden");
+      window.renderHighlightSlide();
+    };
+
+    window.closeHighlightViewer = function () {
+      document.getElementById("modal-highlight-viewer").classList.add("hidden");
+      activeHighlight = null;
+    };
+
+    window.renderHighlightSlide = function () {
+      if (!activeHighlight) return;
+      const items = activeHighlight.items;
+      const current = items[activeSlideIndex];
+
+      document.getElementById("hv-title").textContent = activeHighlight.title;
+      document.getElementById("hv-counter").textContent = `${activeSlideIndex + 1} / ${items.length}`;
+      document.getElementById("hv-image").src = current.imageUrl;
+      document.getElementById("hv-caption").textContent = current.caption || current.label || "";
+
+      document.getElementById("hv-progress-bars").innerHTML = items
+        .map((_, i) => `<div class="h-1 flex-1 rounded-full ${i <= activeSlideIndex ? "bg-[#38bdf8]" : "bg-slate-700"}"></div>`)
+        .join("");
+    };
+
+    window.nextHighlightSlide = function () {
+      if (!activeHighlight) return;
+      if (activeSlideIndex < activeHighlight.items.length - 1) {
+        activeSlideIndex++;
+        window.renderHighlightSlide();
+      } else {
+        window.closeHighlightViewer();
+      }
+    };
+
+    window.prevHighlightSlide = function () {
+      if (!activeHighlight) return;
+      if (activeSlideIndex > 0) {
+        activeSlideIndex--;
+        window.renderHighlightSlide();
+      }
+    };
+
+    window.deleteCurrentHighlight = async function () {
+      if (!activeHighlight || !currentUser) return;
+      if (!confirm(`Opravdu smazat výběr "${activeHighlight.title}"?`)) return;
+      await deleteDoc(doc(db, "users", currentUser.uid, "highlights", activeHighlight.id));
+      window.closeHighlightViewer();
+    };
+
+    window.openCreateHighlightModal = async function () {
+      if (!currentUser) return;
+      selectedHighlightItems.clear();
+      document.getElementById("highlight-title-input").value = "";
+      const grid = document.getElementById("highlight-picker-grid");
+      grid.innerHTML = `<div class="col-span-3 text-xs text-slate-400 py-4 text-center">Načítám archiv Day Spotů a úlovků...</div>`;
+      document.getElementById("modal-create-highlight").classList.remove("hidden");
+
+      const [storiesSnap, postsSnap] = await Promise.all([
+        getDocs(query(collection(db, "dayspots"), where("authorId", "==", currentUser.uid))),
+        getDocs(query(collection(db, "posts"), where("authorId", "==", currentUser.uid)))
+      ]);
+
+      const allMedia = [];
+      storiesSnap.forEach((d) => {
+        const data = d.data();
+        if (data.imageUrl) {
+          allMedia.push({
+            id: `story_${d.id}`,
+            imageUrl: data.imageUrl,
+            label: data.airportCode || "Day Spot",
+            caption: data.caption || ""
+          });
+        }
+      });
+
+      postsSnap.forEach((d) => {
+        const data = d.data();
+        if (data.imageUrl) {
+          allMedia.push({
+            id: `post_${d.id}`,
+            imageUrl: data.imageUrl,
+            label: data.registration || data.airportCode || "Spot",
+            caption: data.caption || ""
+          });
+        }
+      });
+
+      if (allMedia.length === 0) {
+        grid.innerHTML = `<div class="col-span-3 text-xs text-slate-400 py-6 text-center">Zatím nemáš žádné Day Spoty ani příspěvky k přidání.</div>`;
+        return;
+      }
+
+      window._availableHighlightMedia = allMedia;
+      grid.innerHTML = allMedia
+        .map(
+          (item, idx) => `
+          <div onclick="AVI_AUDIO.click(); window.toggleHighlightMediaPick(${idx}, this)"
+            class="relative aspect-square rounded-xl overflow-hidden border-2 border-slate-800 cursor-pointer transition">
+            <img src="${item.imageUrl}" class="w-full h-full object-cover" />
+            <span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-sky-300 font-semibold">
+              ${escapeHtml(item.label)}
+            </span>
+          </div>
+        `
+        )
+        .join("");
+    };
+
+    window.toggleHighlightMediaPick = function (idx, el) {
+      if (selectedHighlightItems.has(idx)) {
+        selectedHighlightItems.delete(idx);
+        el.classList.remove("border-[#38bdf8]", "ring-2", "ring-sky-400");
+        el.classList.add("border-slate-800");
+      } else {
+        selectedHighlightItems.add(idx);
+        el.classList.remove("border-slate-800");
+        el.classList.add("border-[#38bdf8]", "ring-2", "ring-sky-400");
+      }
+    };
+
+    window.saveNewHighlight = async function () {
+      if (!currentUser) return;
+      const title = document.getElementById("highlight-title-input").value.trim() || "Výběr";
+      const picked = Array.from(selectedHighlightItems).map((idx) => window._availableHighlightMedia[idx]);
+
+      if (picked.length === 0) {
+        alert("Vyber alespoň jeden Day Spot nebo fotku.");
+        return;
+      }
+
+      await addDoc(collection(db, "users", currentUser.uid, "highlights"), {
+        title,
+        items: picked,
+        createdAt: serverTimestamp()
+      });
+
+      document.getElementById("modal-create-highlight").classList.add("hidden");
+      AVI_AUDIO.success();
+    };
+
+    // =====================================================================
+    // COMMS: CHAT POUZE S PŘÁTELI + ODESÍLÁNÍ OBRÁZKŮ
+    // =====================================================================
+    window.openCommsDirect = function (partner) {
+      if (!isFriendWith(partner.uid) && !isUserAdmin()) {
+        alert("Chatovat můžeš pouze se spottery, které máš v přátelích.");
+        return;
+      }
+      document.getElementById("modal-comms").classList.remove("hidden");
+      window.openChatThread(partner);
+    };
+
+    window.openCommsModal = async function () {
+      document.getElementById("modal-comms").classList.remove("hidden");
+      window.backToSpotterList();
+      if (allUsersCache.length === 0) {
+        const usersSnap = await getDocs(collection(db, "users"));
+        allUsersCache = usersSnap.docs.map((d) => ({ docId: d.id, ...d.data(), uid: d.data().uid || d.id }));
+      }
+      window.renderCommsFriendsList();
+    };
+
+    window.renderCommsFriendsList = function () {
+      const listEl = document.getElementById("comms-users-list");
+      const friends = getMyFriends();
+      const friendUsers = allUsersCache.filter(
+        (u) => u.uid && u.uid !== currentUser.uid && (friends.includes(u.uid) || isUserAdmin())
+      );
+
+      if (friendUsers.length === 0) {
+        listEl.innerHTML = `
+          <div class="p-8 text-center space-y-3">
+            <div class="text-sm font-bold text-white">Zatím nemáš žádné přátele na frekvenci</div>
+            <p class="text-xs text-slate-400">Abys mohl s někým chatovat nebo mu volat, nejprve si ho rozklikni a pošli mu žádost o přátelství.</p>
+            <button onclick="AVI_AUDIO.click(); window.closeCommsModal(); window.openPeopleSearchModal()"
+              class="px-4 py-2.5 rounded-xl bg-[#38bdf8] text-[#060a12] font-bold text-xs">
+              Najít spottery a přidat přátele
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = friendUsers
+        .map(
+          (u) => `
+          <button onclick='AVI_AUDIO.click(); window.openChatThread(${JSON.stringify({ uid: u.uid, username: u.username || "Spotter", homeAirport: u.homeAirport || "" })})'
+            class="w-full p-3.5 flex items-center justify-between hover:bg-[#0d1526] rounded-xl transition text-left">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-full bg-[#0d1526] border border-emerald-500/40 overflow-hidden flex items-center justify-center text-sky-400 font-bold text-sm">
+                ${u.photoURL ? `<img src="${u.photoURL}" class="w-full h-full object-cover" />` : (u.username || "S")[0].toUpperCase()}
+              </div>
+              <div>
+                <div class="text-sm font-bold text-white flex items-center gap-1.5">
+                  <span>${escapeHtml(u.username || "Spotter")}</span>
+                  <span class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[9px] font-bold">Přítel</span>
+                </div>
+                <div class="text-[11px] font-mono text-sky-400">${escapeHtml(u.homeAirport || "AVI")}</div>
+              </div>
+            </div>
+            <span class="text-xs text-slate-400">Zpráva / Volat →</span>
+          </button>
+        `
+        )
+        .join("");
+    };
+
+    window.closeCommsModal = function () {
+      if (unsubscribeChat) unsubscribeChat();
+      document.getElementById("modal-comms").classList.add("hidden");
+    };
+
+    window.backToSpotterList = function () {
+      if (unsubscribeChat) unsubscribeChat();
+      activeChatPartner = null;
+      document.getElementById("comms-back-btn").classList.add("hidden");
+      document.getElementById("comms-call-btn").classList.add("hidden");
+      document.getElementById("comms-thread-view").classList.add("hidden");
+      document.getElementById("comms-users-list").classList.remove("hidden");
+      document.getElementById("comms-header-title").textContent = "Comms — Chaty s přáteli";
+    };
+
+    window.openChatThread = function (partner) {
+      activeChatPartner = partner;
+      document.getElementById("comms-users-list").classList.add("hidden");
+      document.getElementById("comms-thread-view").classList.remove("hidden");
+      document.getElementById("comms-back-btn").classList.remove("hidden");
+      document.getElementById("comms-call-btn").classList.remove("hidden");
+      document.getElementById("comms-header-title").textContent = `${partner.username} (${partner.homeAirport})`;
+
+      const chatId = [currentUser.uid, partner.uid].sort().join("_");
+      const msgsEl = document.getElementById("comms-messages");
+
+      setDoc(doc(db, "chats", chatId), {
+        participants: [currentUser.uid, partner.uid],
+        participantNames: {
+          [currentUser.uid]: currentUserProfile?.username || "Spotter",
+          [partner.uid]: partner.username || "Spotter"
+        },
+        updatedAtMs: Date.now()
+      }, { merge: true }).catch(() => {});
+
+      unsubscribeChat = onSnapshot(collection(db, "chats", chatId, "messages"), (snap) => {
+        const msgs = snap.docs
+          .map((d) => d.data())
+          .sort((a, b) => (a.createdAt?.toMillis?.() || a.createdAtMs || 0) - (b.createdAt?.toMillis?.() || b.createdAtMs || 0));
+
+        msgsEl.innerHTML =
+          msgs.length === 0
+            ? `<div class="text-center text-xs text-slate-500 py-8">Zahaj spojení se svým přítelem ${escapeHtml(partner.username)}.</div>`
+            : msgs
+                .map((m) => {
+                  const mine = m.senderId === currentUser.uid;
+                  if (m.imageUrl) {
+                    return `
+                      <div class="flex ${mine ? "justify-end" : "justify-start"}">
+                        <div class="max-w-[75%] p-1.5 rounded-2xl ${
+                          mine ? "bg-[#38bdf8]/20 border border-[#38bdf8]/50" : "bg-[#0d1526] border border-slate-800"
+                        }">
+                          <img src="${m.imageUrl}" onclick="AVI_AUDIO.click(); window.previewChatImage(this.src)"
+                            class="rounded-xl max-h-60 w-auto object-cover cursor-zoom-in" alt="Odeslaná fotka" />
+                          ${m.text ? `<div class="text-xs text-slate-100 px-2 pt-1.5 pb-0.5">${escapeHtml(m.text)}</div>` : ""}
+                        </div>
+                      </div>
+                    `;
+                  }
+                  return `
+                    <div class="flex ${mine ? "justify-end" : "justify-start"}">
+                      <div class="max-w-[78%] px-3.5 py-2 rounded-2xl text-xs ${
+                        mine ? "bg-[#38bdf8] text-[#060a12] font-semibold" : "bg-[#0d1526] border border-slate-800 text-slate-100"
+                      }">
+                        ${escapeHtml(m.text)}
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("");
+        msgsEl.scrollTop = msgsEl.scrollHeight;
+      });
+    };
+
+    window.previewChatImage = function (src) {
+      document.getElementById("chat-preview-img").src = src;
+      document.getElementById("modal-chat-image-preview").classList.remove("hidden");
+    };
+
+    window.sendChatMessage = async function (e) {
+      e.preventDefault();
+      if (!currentUser || !activeChatPartner) return;
+      const input = document.getElementById("comms-input");
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = "";
+
+      const chatId = [currentUser.uid, activeChatPartner.uid].sort().join("_");
+      await addDoc(collection(db, "chats", chatId, "messages"), {
+        senderId: currentUser.uid,
+        senderName: currentUserProfile?.username || "Spotter",
+        text,
+        createdAtMs: Date.now(),
+        createdAt: serverTimestamp()
+      });
+      await setDoc(doc(db, "chats", chatId), { lastMessage: text, updatedAtMs: Date.now() }, { merge: true }).catch(() => {});
+      AVI_AUDIO.click();
+    };
+
+    window.sendChatImage = function (event) {
+      const file = event.target.files?.[0];
+      if (!file || !currentUser || !activeChatPartner) return;
+      event.target.value = "";
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = async () => {
+          try {
+            const imageUrl = compressSourceToSafeBase64(img, 760, 0.65);
+            const chatId = [currentUser.uid, activeChatPartner.uid].sort().join("_");
+            const captionInput = document.getElementById("comms-input");
+            const text = captionInput.value.trim();
+            captionInput.value = "";
+
+            await addDoc(collection(db, "chats", chatId, "messages"), {
+              senderId: currentUser.uid,
+              senderName: currentUserProfile?.username || "Spotter",
+              imageUrl,
+              text: text || "",
+              createdAtMs: Date.now(),
+              createdAt: serverTimestamp()
+            });
+            await setDoc(doc(db, "chats", chatId), { lastMessage: "📷 Obrázek", updatedAtMs: Date.now() }, { merge: true }).catch(() => {});
+            AVI_AUDIO.snapshot();
+          } catch (err) {
+            alert("Obrázek se nepodařilo odeslat: " + err.message);
+          }
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    // =====================================================================
+    // HLASOVÉ HOVORY + SDÍLENÍ OBRAZOVKY (WEBRTC + FIRESTORE SIGNALING)
+    // =====================================================================
+    function startCallTimer() {
+      let seconds = 0;
+      clearInterval(callTimerInterval);
+      callTimerInterval = setInterval(() => {
+        seconds++;
+        const mins = String(Math.floor(seconds / 60)).padStart(2, "0");
+        const secs = String(seconds % 60).padStart(2, "0");
+        const screenTag = screenStream ? " • Sdílení obrazovky" : "";
+        document.getElementById("call-status-text").textContent = `Spojeno • ${mins}:${secs}${screenTag}`;
+      }, 1000);
+    }
+
+    async function flushPendingIceCandidates() {
+      if (!peerConnection || !peerConnection.remoteDescription) return;
+      while (pendingIceCandidates.length > 0) {
+        const cand = pendingIceCandidates.shift();
+        await peerConnection.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+      }
+    }
+
+    async function setupPeerConnection(callDocRef, isCaller) {
+      pendingIceCandidates = [];
+      localAudioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      peerConnection = new RTCPeerConnection(rtcServers);
+
+      localAudioStream.getTracks().forEach((track) => {
+        peerConnection.addTrack(track, localAudioStream);
+      });
+
+      const remoteAudio = document.getElementById("remote-audio");
+      const screenVideo = document.getElementById("call-screen-video");
+      const avatarRing = document.getElementById("call-avatar-ring");
+
+      peerConnection.ontrack = (event) => {
+        const track = event.track;
+        if (!track) return;
+
+        if (track.kind === "audio") {
+          if (event.streams && event.streams[0]) {
+            remoteAudio.srcObject = event.streams[0];
+            remoteAudio.play().catch(() => {});
+          }
+        } else if (track.kind === "video") {
+          const stream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([track]);
+          screenVideo.srcObject = stream;
+          screenVideo.classList.remove("hidden");
+          avatarRing.classList.add("hidden");
+          screenVideo.play().catch(() => {});
+
+          track.onended = () => {
+            screenVideo.srcObject = null;
+            screenVideo.classList.add("hidden");
+            avatarRing.classList.remove("hidden");
+          };
+        }
+      };
+
+      const localCandidatesCol = collection(callDocRef, isCaller ? "callerCandidates" : "calleeCandidates");
+      peerConnection.onicecandidate = (event) => {
+        if (event.candidate) {
+          addDoc(localCandidatesCol, event.candidate.toJSON()).catch(() => {});
+        }
+      };
+
+      const remoteCandidatesCol = collection(callDocRef, isCaller ? "calleeCandidates" : "callerCandidates");
+      unsubscribeCallCandidates = onSnapshot(remoteCandidatesCol, (snap) => {
+        snap.docChanges().forEach((change) => {
+          if (change.type === "added" && peerConnection) {
+            const data = change.doc.data();
+            if (peerConnection.remoteDescription) {
+              peerConnection.addIceCandidate(new RTCIceCandidate(data)).catch(() => {});
+            } else {
+              pendingIceCandidates.push(data);
+            }
+          }
+        });
+      });
+    }
+
+    window.toggleScreenShare = async function () {
+      if (!peerConnection) return;
+      const screenVideo = document.getElementById("call-screen-video");
+      const avatarRing = document.getElementById("call-avatar-ring");
+      const label = document.getElementById("call-share-screen-label");
+
+      if (!screenStream) {
+        try {
+          if (!navigator.mediaDevices?.getDisplayMedia) {
+            alert("Sdílení obrazovky není v tomto prohlížeči podporováno.");
+            return;
+          }
+          screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+          const videoTrack = screenStream.getVideoTracks()[0];
+          if (!videoTrack) return;
+
+          if (screenVideoSender) {
+            await screenVideoSender.replaceTrack(videoTrack);
+          } else {
+            screenVideoSender = peerConnection.addTrack(videoTrack, screenStream);
+          }
+
+          screenVideo.srcObject = screenStream;
+          screenVideo.classList.remove("hidden");
+          avatarRing.classList.add("hidden");
+          label.textContent = "Zastavit sdílení";
+
+          videoTrack.onended = () => { window.stopScreenShare(); };
+        } catch (err) {
+          console.warn("Screen share cancelled or failed:", err);
+        }
+      } else {
+        window.stopScreenShare();
+      }
+    };
+
+    window.stopScreenShare = function () {
+      const screenVideo = document.getElementById("call-screen-video");
+      const avatarRing = document.getElementById("call-avatar-ring");
+      const label = document.getElementById("call-share-screen-label");
+
+      if (screenStream) {
+        screenStream.getTracks().forEach((t) => t.stop());
+        screenStream = null;
+      }
+      if (screenVideoSender && peerConnection) {
+        screenVideoSender.replaceTrack(null).catch(() => {});
+      }
+      screenVideo.srcObject = null;
+      screenVideo.classList.add("hidden");
+      avatarRing.classList.remove("hidden");
+      if (label) label.textContent = "Sdílet obrazovku";
+    };
+
+    window.startVoiceCall = async function () {
+      if (!currentUser || !activeChatPartner) return;
+
+      try {
+        document.getElementById("call-partner-name").textContent = activeChatPartner.username;
+        document.getElementById("call-status-text").textContent = "Vytáčím spojení...";
+        document.getElementById("call-accept-btn").classList.add("hidden");
+        document.getElementById("call-mute-btn").classList.remove("hidden");
+        document.getElementById("call-share-screen-btn").classList.remove("hidden");
+        document.getElementById("modal-voice-call").classList.remove("hidden");
+        AVI_AUDIO.callRing();
+
+        const callDocRef = doc(collection(db, "calls"));
+        activeCallId = callDocRef.id;
+
+        await setupPeerConnection(callDocRef, true);
+
+        const offerDescription = await peerConnection.createOffer();
+        await peerConnection.setLocalDescription(offerDescription);
+
+        await setDoc(callDocRef, {
+          callerId: currentUser.uid,
+          callerName: currentUserProfile?.username || "Spotter",
+          calleeId: activeChatPartner.uid,
+          calleeName: activeChatPartner.username,
+          status: "ringing",
+          createdAtMs: Date.now(),
+          offer: { type: offerDescription.type, sdp: offerDescription.sdp }
+        });
+
+        unsubscribeActiveCall = onSnapshot(callDocRef, async (snap) => {
+          const data = snap.data();
+          if (!data) return;
+
+          if (data.status === "ended" || data.status === "rejected") {
+            cleanupVoiceCall(data.status === "rejected" ? "Hovor odmítnut" : "Hovor ukončen");
+            return;
+          }
+
+          if (peerConnection && !peerConnection.currentRemoteDescription && data.answer) {
+            const answerDesc = new RTCSessionDescription(data.answer);
+            await peerConnection.setRemoteDescription(answerDesc);
+            await flushPendingIceCandidates();
+            startCallTimer();
+          }
+        });
+      } catch (err) {
+        alert("Nepodařilo se spustit mikrofon nebo hovor: " + err.message);
+        cleanupVoiceCall();
+      }
+    };
+
+    window.acceptIncomingCall = async function () {
+      if (!incomingCallDoc || !currentUser) return;
+
+      try {
+        const callDocRef = doc(db, "calls", incomingCallDoc.id);
+        activeCallId = incomingCallDoc.id;
+
+        document.getElementById("call-accept-btn").classList.add("hidden");
+        document.getElementById("call-mute-btn").classList.remove("hidden");
+        document.getElementById("call-share-screen-btn").classList.remove("hidden");
+        document.getElementById("call-status-text").textContent = "Připojuji audio...";
+
+        await setupPeerConnection(callDocRef, false);
+
+        await peerConnection.setRemoteDescription(new RTCSessionDescription(incomingCallDoc.offer));
+        await flushPendingIceCandidates();
+
+        const answerDescription = await peerConnection.createAnswer();
+        await peerConnection.setLocalDescription(answerDescription);
+
+        await updateDoc(callDocRef, {
+          status: "connected",
+          answer: { type: answerDescription.type, sdp: answerDescription.sdp }
+        });
+
+        startCallTimer();
+
+        unsubscribeActiveCall = onSnapshot(callDocRef, (snap) => {
+          const data = snap.data();
+          if (!data || data.status === "ended") {
+            cleanupVoiceCall("Hovor ukončen");
+          }
+        });
+      } catch (err) {
+        alert("Chyba při přijetí hovoru (zkontroluj oprávnění mikrofonu): " + err.message);
+        window.endVoiceCall();
+      }
+    };
+
+    window.toggleCallMute = function () {
+      if (!localAudioStream) return;
+      isCallMuted = !isCallMuted;
+      localAudioStream.getAudioTracks().forEach((track) => { track.enabled = !isCallMuted; });
+      const btn = document.getElementById("call-mute-btn");
+      btn.textContent = isCallMuted ? "🔇" : "🎤";
+      btn.className = isCallMuted
+        ? "w-14 h-14 rounded-full bg-red-500/20 border border-red-500 text-red-300 flex items-center justify-center text-xl transition"
+        : "w-14 h-14 rounded-full bg-slate-800 border border-slate-700 text-white flex items-center justify-center text-xl hover:bg-slate-700 transition";
+    };
+
+    window.endVoiceCall = async function () {
+      const idToUpdate = activeCallId || incomingCallDoc?.id;
+      if (idToUpdate) {
+        const newStatus = !activeCallId && incomingCallDoc ? "rejected" : "ended";
+        await updateDoc(doc(db, "calls", idToUpdate), { status: newStatus }).catch(() => {});
+      }
+      cleanupVoiceCall("Hovor ukončen");
+    };
+
+    function cleanupVoiceCall(statusMsg = "") {
+      clearInterval(callTimerInterval);
+      if (unsubscribeActiveCall) unsubscribeActiveCall();
+      if (unsubscribeCallCandidates) unsubscribeCallCandidates();
+      window.stopScreenShare();
+      screenVideoSender = null;
+
+      if (localAudioStream) {
+        localAudioStream.getTracks().forEach((t) => t.stop());
+        localAudioStream = null;
+      }
+      if (peerConnection) {
+        peerConnection.close();
+        peerConnection = null;
+      }
+
+      pendingIceCandidates = [];
+      activeCallId = null;
+      incomingCallDoc = null;
+      isCallMuted = false;
+
+      if (statusMsg) {
+        document.getElementById("call-status-text").textContent = statusMsg;
+        setTimeout(() => { document.getElementById("modal-voice-call").classList.add("hidden"); }, 900);
+      } else {
+        document.getElementById("modal-voice-call").classList.add("hidden");
+      }
+    }
+
+    // =====================================================================
+    // ADMIN DEV CONSOLE
+    // =====================================================================
+    window.openAdminModal = async function () {
+      if (!isUserAdmin()) return;
+      document.getElementById("modal-admin").classList.remove("hidden");
+      window.switchAdminTab("logins");
+      await window.loadAdminDashboardData();
+    };
+
+    window.switchAdminTab = function (tab) {
+      ["logins", "spots", "chats", "users"].forEach((t) => {
+        document.getElementById(`admin-panel-${t}`).classList.toggle("hidden", t !== tab);
+        document.getElementById(`adm-tab-${t}`).className =
+          t === tab
+            ? "px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500 text-[#060a12] shrink-0"
+            : "px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#0d1526] text-slate-300 border border-slate-800 shrink-0";
+      });
+    };
+
+    window.loadAdminDashboardData = async function () {
+      if (!isUserAdmin()) return;
+      const loginsEl = document.getElementById("admin-panel-logins");
+      const spotsEl = document.getElementById("admin-panel-spots");
+      const chatsEl = document.getElementById("admin-panel-chats");
+      const usersEl = document.getElementById("admin-panel-users");
+
+      loginsEl.innerHTML = `<div class="text-center text-xs text-slate-400 py-8">Načítám telemetrii, spoty a chaty...</div>`;
+
+      const [usersSnap, logsSnap, chatsSnap] = await Promise.all([
+        getDocs(collection(db, "users")),
+        getDocs(collection(db, "login_logs")),
+        getDocs(collection(db, "chats"))
+      ]);
+
+      const users = usersSnap.docs.map((d) => ({ docId: d.id, ...d.data(), uid: d.data().uid || d.id }));
+      const userMap = {};
+      users.forEach((u) => { userMap[u.uid] = u; });
+
+      const logs = logsSnap.docs
+        .map((d) => d.data())
+        .sort((a, b) => (b.timestampMs || b.createdAt?.toMillis?.() || 0) - (a.timestampMs || a.createdAt?.toMillis?.() || 0));
+
+      let totalMessagesCount = 0;
+      const chatThreads = [];
+
+      const chatIdSet = new Set(chatsSnap.docs.map((d) => d.id));
+      for (let i = 0; i < users.length; i++) {
+        for (let j = i + 1; j < users.length; j++) {
+          const u1 = users[i].uid;
+          const u2 = users[j].uid;
+          if (u1 && u2) chatIdSet.add([u1, u2].sort().join("_"));
+        }
+      }
+
+      for (const chatId of chatIdSet) {
+        const msgsSnap = await getDocs(collection(db, "chats", chatId, "messages"));
+        if (!msgsSnap.empty) {
+          const msgs = msgsSnap.docs
+            .map((d) => d.data())
+            .sort((a, b) => (a.createdAt?.toMillis?.() || a.createdAtMs || 0) - (b.createdAt?.toMillis?.() || b.createdAtMs || 0));
+          totalMessagesCount += msgs.length;
+
+          const [uid1, uid2] = chatId.split("_");
+          const name1 = userMap[uid1]?.username || uid1?.slice(0, 6) || "User 1";
+          const name2 = userMap[uid2]?.username || uid2?.slice(0, 6) || "User 2";
+          chatThreads.push({ chatId, title: `${name1} ↔ ${name2}`, msgs });
+        }
+      }
+
+      document.getElementById("adm-stat-users").textContent = users.length;
+      document.getElementById("adm-stat-spots").textContent = allSpots.length;
+      document.getElementById("adm-stat-posts").textContent = allPosts.length;
+      document.getElementById("adm-stat-chats").textContent = totalMessagesCount;
+
+      const cityStats = {};
+      logs.forEach((l) => {
+        const loc = l.city && l.country ? `${l.city}, ${l.country}` : "Neznámá lokalita";
+        cityStats[loc] = (cityStats[loc] || 0) + 1;
+      });
+      const geoBadgesHtml = Object.entries(cityStats)
+        .map(([loc, cnt]) => `<span class="inline-block mr-1.5 mb-1 px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-[10px]">📍 ${escapeHtml(loc)}: ${cnt}×</span>`)
+        .join("");
+
+      const allAccountsGeoHtml = users
+        .map((u) => {
+          const latestLog = logs.find((l) => l.uid === u.uid || (l.email && u.email && l.email.toLowerCase() === u.email.toLowerCase()));
+          const city = u.lastCity || latestLog?.city;
+          const country = u.lastCountry || latestLog?.country;
+          const ip = u.lastIp || latestLog?.ip;
+          const lastMs = u.lastSeenMs || latestLog?.timestampMs || latestLog?.createdAt?.toMillis?.();
+
+          const locLabel = city
+            ? `${city}, ${country || ""} (IP: ${ip || "N/A"})`
+            : `Zatím bez GPS/IP logu • Home Airport: ${u.homeAirport || "—"}`;
+          const timeLabel = lastMs ? new Date(lastMs).toLocaleString("cs-CZ") : "Naposledy před zapnutím telemetrie";
+
+          return `
+            <div class="p-2.5 rounded-xl bg-[#060a12] border border-slate-800/90 flex items-center justify-between gap-2 text-xs">
+              <div class="min-w-0">
+                <div class="font-bold text-white flex items-center gap-1.5">
+                  <span class="truncate">${escapeHtml(u.username || u.email || u.uid)}</span>
+                  <span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-[10px]">${escapeHtml(u.homeAirport || "AVI")}</span>
+                </div>
+                <div class="text-[11px] ${city ? "text-emerald-400" : "text-slate-400"} font-mono truncate">📍 ${escapeHtml(locLabel)}</div>
+                <div class="text-[10px] text-slate-500">${escapeHtml(u.email || "")} • ${timeLabel}</div>
+              </div>
+              <span class="px-2 py-0.5 rounded text-[10px] font-mono ${city ? "bg-emerald-500/15 text-emerald-300" : "bg-slate-800 text-slate-400"} shrink-0">
+                ${city ? (u.lastDeviceType || latestLog?.deviceType || "Online") : "Čeká na relaci"}
+              </span>
+            </div>
+          `;
+        })
+        .join("");
+
+      loginsEl.innerHTML = `
+        <div class="p-3 rounded-xl bg-[#0d1526] border border-slate-800 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-bold text-amber-300 uppercase">Lokace všech účtů (${users.length}):</span>
+            <span class="text-[10px] text-slate-400">Automaticky se aktualizuje při otevření aplikace</span>
+          </div>
+          ${geoBadgesHtml ? `<div>${geoBadgesHtml}</div>` : ""}
+          <div class="space-y-1.5 pt-1">${allAccountsGeoHtml}</div>
+        </div>
+      `;
+
+      spotsEl.innerHTML = allSpots.length === 0
+        ? `<div class="text-center text-xs text-slate-500 py-8">Zatím nejsou vytvořeny žádné spoty na mapě.</div>`
+        : allSpots
+            .map((s) => {
+              const author = userMap[s.authorId]?.username || s.authorName || "Neznámý spotter";
+              const vis = s.visibility || (s.isPrivate ? "private" : "public");
+              let visBadge = `<span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px]">🌐 Veřejný</span>`;
+              if (vis === "friends") visBadge = `<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px]">👥 Přátelé</span>`;
+              if (vis === "private") visBadge = `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px]">🔒 Soukromý</span>`;
+
+              return `
+                <div class="p-3 rounded-xl bg-[#0d1526] border border-slate-800 flex items-center justify-between gap-2 text-xs">
+                  <div class="min-w-0 space-y-1">
+                    <div class="font-bold text-white flex items-center gap-2 flex-wrap">
+                      <span class="truncate">${escapeHtml(s.title || "Bez názvu")}</span>
+                      <span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-[10px]">${escapeHtml(s.airportCode || "—")}</span>
+                      ${visBadge}
+                    </div>
+                    <div class="text-[11px] text-slate-400">Autor: <span class="text-sky-300 font-semibold">${escapeHtml(author)}</span> • GPS: <span class="font-mono text-slate-300">${s.lat}, ${s.lng}</span></div>
+                    ${s.lens ? `<div class="text-[10px] text-slate-500">Sklo: ${escapeHtml(s.lens)} • Podmínky: ${escapeHtml(s.conditions || "Neuvedeno")}</div>` : ""}
+                  </div>
+                  <button onclick="AVI_AUDIO.click(); window.adminDeleteSpot('${s.id}', '${escapeHtml(s.title || "Spot")}')"
+                    class="px-3 py-1.5 rounded-xl bg-red-500/20 border border-red-500/40 text-red-300 hover:bg-red-500 hover:text-white font-bold text-xs shrink-0 transition">
+                    🗑️ Smazat
+                  </button>
+                </div>
+              `;
+            })
+            .join("");
+
+      chatsEl.innerHTML = chatThreads.length === 0
+        ? `<div class="text-center text-xs text-slate-500 py-8">Žádné chatovací konverzace v databázi.</div>`
+        : chatThreads
+            .map(
+              (t) => `
+              <div class="p-3 rounded-xl bg-[#0d1526] border border-slate-800 space-y-2">
+                <div class="flex items-center justify-between border-b border-slate-800 pb-1.5">
+                  <span class="text-xs font-bold text-sky-300">${escapeHtml(t.title)}</span>
+                  <span class="text-[10px] font-mono text-slate-400">${t.msgs.length} zpráv</span>
+                </div>
+                <div class="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                  ${t.msgs
+                    .map((m) => {
+                      const sender = userMap[m.senderId]?.username || m.senderName || m.senderId?.slice(0, 6);
+                      const msgTime = m.createdAtMs ? new Date(m.createdAtMs).toLocaleTimeString("cs-CZ") : "";
+                      return `
+                        <div class="text-xs bg-[#060a12] rounded-lg px-2.5 py-1.5 border border-slate-800/70">
+                          <div class="flex items-center justify-between mb-0.5">
+                            <span class="font-bold text-amber-300">${escapeHtml(sender)}</span>
+                            <span class="text-[9px] font-mono text-slate-500">${msgTime}</span>
+                          </div>
+                          ${m.imageUrl ? `<img src="${m.imageUrl}" onclick="window.previewChatImage(this.src)" class="mt-1 max-h-32 rounded-lg cursor-zoom-in" />` : ""}
+                          ${m.text ? `<div class="text-slate-200">${escapeHtml(m.text)}</div>` : ""}
+                        </div>
+                      `;
+                    })
+                    .join("")}
+                </div>
+              </div>
+            `
+            )
+            .join("");
+
+      usersEl.innerHTML = users
+        .map((u) => {
+          const targetUid = u.uid;
+          const isTargetAdmin = u.isAdmin === true;
+          return `
+            <div class="p-3 rounded-xl bg-[#0d1526] border border-slate-800 flex items-center justify-between gap-2 text-xs">
+              <div class="min-w-0">
+                <div class="font-bold text-white flex items-center gap-1.5">
+                  <span>${escapeHtml(u.username || "Spotter")}</span>
+                  <span class="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-[10px]">${escapeHtml(u.homeAirport || "—")}</span>
+                  ${isTargetAdmin ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono text-[10px]">ADMIN</span>` : ""}
+                  ${u.isPrivate ? `<span class="text-xs">🔒</span>` : ""}
+                </div>
+                <div class="text-[11px] text-slate-400 truncate">${escapeHtml(u.email || "")}</div>
+                <div class="text-[10px] font-mono text-slate-500">UID: ${escapeHtml(targetUid || "")} • Ověřeno: ${u.appVerified ? "ANO" : "NE"}</div>
+              </div>
+              ${
+                !isTargetAdmin
+                  ? `<button onclick="AVI_AUDIO.click(); window.adminDeleteUserAccount('${targetUid}', '${escapeHtml(u.username || u.email || targetUid)}')"
+                      class="px-3 py-1.5 rounded-xl bg-red-500/20 border border-red-500/40 text-red-300 hover:bg-red-500 hover:text-white font-bold text-xs shrink-0 transition">
+                      🗑️ Smazat účet
+                    </button>`
+                  : `<span class="text-[10px] font-mono text-amber-300 shrink-0">Chráněný</span>`
+              }
+            </div>
+          `;
+        })
+        .join("");
+    };
+
+    window.adminDeleteSpot = async function (spotId, spotTitle) {
+      if (!isUserAdmin() || !spotId) return;
+      if (!confirm(`Opravdu chceš jako administrátor smazat spot "${spotTitle}"?`)) return;
+      try {
+        await deleteDoc(doc(db, "spots", spotId));
+        await window.loadAdminDashboardData();
+      } catch (err) {
+        alert("Chyba při mazání spotu: " + err.message);
+      }
+    };
+
+    window.adminDeleteUserAccount = async function (targetUid, label) {
+      if (!isUserAdmin() || !targetUid) return;
+      if (!confirm(`Opravdu chceš trvale smazat účet "${label}" včetně všech jeho příspěvků?`)) return;
+
+      try {
+        await deleteDoc(doc(db, "users", targetUid));
+        const postsSnap = await getDocs(query(collection(db, "posts"), where("authorId", "==", targetUid)));
+        for (const p of postsSnap.docs) {
+          await deleteDoc(doc(db, "posts", p.id));
+        }
+        await window.loadAdminDashboardData();
+      } catch (err) {
+        alert("Chyba při mazání účtu: " + err.message);
+      }
+    };
+
+    // =====================================================================
+    // NASTAVENÍ ÚČTU
+    // =====================================================================
+    window.openSettingsModal = function () {
+      if (!currentUserProfile) return;
+      document.getElementById("set-username").value = currentUserProfile.username || "";
+      document.getElementById("set-airport").value = currentUserProfile.homeAirport || "";
+      document.getElementById("set-bio").value = currentUserProfile.bio || "";
+      document.getElementById("set-private").checked = Boolean(currentUserProfile.isPrivate);
+      document.getElementById("modal-settings").classList.remove("hidden");
+    };
+
+    window.saveProfileSettings = async function (e) {
+      e.preventDefault();
+      if (!currentUser) return;
+      await updateDoc(doc(db, "users", currentUser.uid), {
+        username: document.getElementById("set-username").value.trim(),
+        homeAirport: document.getElementById("set-airport").value.trim().toUpperCase(),
+        bio: document.getElementById("set-bio").value.trim(),
+        isPrivate: document.getElementById("set-private").checked
+      });
+      document.getElementById("modal-settings").classList.add("hidden");
+      AVI_AUDIO.success();
+    };
+  </script>
+</body>
+</html>
